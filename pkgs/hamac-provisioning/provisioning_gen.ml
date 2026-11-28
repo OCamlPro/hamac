@@ -584,16 +584,21 @@ let render_autoinstall (profile : provisioning_profile_manifest)
             "curtin in-target -- sh -c 'echo %s | clevis luks bind -y -k - -d /dev/mapper/%s tang {\"url\":%s} 2>/dev/null || true'"
             luks luksdev (q tang_url) ])
       @ (if install_vscode then [
-          "curtin in-target -- sh -c 'wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/packages.microsoft.gpg && echo \"deb [arch=amd64 signed-by=/usr/share/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main\" > /etc/apt/sources.list.d/vscode.list && apt-get update && apt-get install -y code'"
+          "curtin in-target -- sh -c 'wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/packages.microsoft.gpg && echo \"deb [arch=amd64 signed-by=/usr/share/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main\" > /etc/apt/sources.list.d/vscode.list && apt-get update && apt-get install -y code || echo WARN: vscode non installé'"
         ] else [])
       @ (if opam_packages <> "" || opam_switch <> "" then [
-          "curtin in-target -- apt-get install -y opam build-essential pkg-config m4 bubblewrap unzip";
-          Printf.sprintf "curtin in-target -- sudo -u %s opam init --bare --disable-sandboxing -y%s"
+          "curtin in-target -- apt-get install -y opam ocaml build-essential pkg-config m4 bubblewrap unzip";
+          (* switch sur le compilateur système (ocaml du paquet apt) pour ne
+             pas compiler le compilateur depuis les sources ; opam_switch
+             donné -> ce compilateur-là. -H : sudo doit rétablir HOME. *)
+          Printf.sprintf
+            "curtin in-target -- sudo -H -u %s opam init -y --disable-sandboxing --compiler=%s || echo WARN: opam init a échoué"
             username
-            (if opam_switch = "" then "" else " " ^ opam_switch);
+            (if opam_switch = "" then "ocaml-system" else opam_switch);
         ] @ (if opam_packages = "" then [] else [
-          Printf.sprintf "curtin in-target -- sudo -u %s opam install -y %s"
-            username opam_packages
+          Printf.sprintf
+            "curtin in-target -- sudo -H -u %s opam install -y %s || echo WARN: opam install %s a échoué"
+            username opam_packages opam_packages
         ]) else []) in
     let storage = [
       "  storage:";
