@@ -562,7 +562,11 @@ let render_autoinstall (profile : provisioning_profile_manifest)
         Printf.sprintf "echo %s | curtin in-target -- chpasswd"
           (q (username ^ ":" ^ initial_password));
         Printf.sprintf "curtin in-target -- chage -d 0 %s" username;
-      ] else [])
+      ] else [
+        (* pas de mot de passe initial fourni : le compte reste verrouillé
+           (le hash bidon de identity ne doit jamais servir à se connecter) *)
+        Printf.sprintf "curtin in-target -- passwd -l %s" username;
+      ])
       @ (match ssh_keys with
          | [] -> []
          | keys ->
@@ -622,7 +626,12 @@ let render_autoinstall (profile : provisioning_profile_manifest)
       "  identity:";
       "    hostname: " ^ hostname;
       "    username: " ^ username;
-      "    fullname: " ^ q full_name;
+      "    realname: " ^ q full_name;
+      (* subiquity 26.04 exige 'password' (hash crypt) dans identity : hash
+         bidon d'un mot de passe verrouillé, remplacé par le vrai mot de
+         passe initial (chpasswd) dans les late-commands ci-dessous — ou
+         compte verrouillé si aucun mot de passe initial n'est fourni. *)
+      "    password: \"$6$RJaSmpPqu8XwQU/D$TWKtLhreK6DCvasghYGtcFAMXcV7XOWqZP1uBg89wfAYqgM7iXkPWIm47npqOEDPV6t9z4QUb4d/9.sOusDMh.\"";
       "  ssh:";
       "    install-server: true";
       "    allow-pw: true";
