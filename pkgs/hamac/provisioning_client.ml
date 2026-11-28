@@ -29,6 +29,10 @@ let render_to_json (r : Hamac_provisioning.Provisioning_gen.rendered_profile) : 
     "os_image_url", `String r.os_image_url;
     "os_image_sha256", `String r.os_image_sha256;
     "os_format", `String r.os_format;
+    "os_family", `String r.os_family;
+    "os_iso_url", `String r.os_iso_url;
+    "autoinstall_user_data", `String r.autoinstall_user_data;
+    "autoinstall_meta_data", `String r.autoinstall_meta_data;
     "os_raw_zst_url", `String r.os_raw_zst_url;
     "os_raw_zst_sha256", `String r.os_raw_zst_sha256;
     "os_bmap_url", `String r.os_bmap_url;

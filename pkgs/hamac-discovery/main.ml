@@ -69,6 +69,10 @@ type provisioning_record = {
   pr_os_image_url: string;
   pr_os_image_sha256: string;
   pr_os_format: string;
+  pr_os_family: string;           (* debian | ubuntu | ..., "" si absent *)
+  pr_os_iso_url: string;          (* ISO live casper (netboot ubuntu), "" sinon *)
+  pr_autoinstall_user_data: string; (* user-data NoCloud autoinstall (ubuntu) *)
+  pr_autoinstall_meta_data: string; (* meta-data NoCloud associé *)
   pr_os_raw_zst_url: string;      (* "" si absent, cf. provisioning.typ §3.1 *)
   pr_os_raw_zst_sha256: string;
   pr_os_bmap_url: string;
@@ -1389,6 +1393,10 @@ let provisioning_record_to_json (r : provisioning_record) : Yojson.Safe.t =
     "os_image_url", `String r.pr_os_image_url;
     "os_image_sha256", `String r.pr_os_image_sha256;
     "os_format", `String r.pr_os_format;
+    "os_family", `String r.pr_os_family;
+    "os_iso_url", `String r.pr_os_iso_url;
+    "autoinstall_user_data", `String r.pr_autoinstall_user_data;
+    "autoinstall_meta_data", `String r.pr_autoinstall_meta_data;
     "os_raw_zst_url", `String r.pr_os_raw_zst_url;
     "os_raw_zst_sha256", `String r.pr_os_raw_zst_sha256;
     "os_bmap_url", `String r.pr_os_bmap_url;
@@ -1447,8 +1455,20 @@ let provisioning_record_of_json (j : Yojson.Safe.t)
                        | Ok pr_created_at ->
                          let pr_preseed = match List.assoc_opt "preseed" fields with
                            | Some (`String s) -> s | _ -> "" in
+                         let pr_os_family = match List.assoc_opt "os_family" fields with
+                           | Some (`String s) -> s | _ -> "" in
+                         let pr_os_iso_url = match List.assoc_opt "os_iso_url" fields with
+                           | Some (`String s) -> s | _ -> "" in
+                         let pr_autoinstall_user_data =
+                           match List.assoc_opt "autoinstall_user_data" fields with
+                           | Some (`String s) -> s | _ -> "" in
+                         let pr_autoinstall_meta_data =
+                           match List.assoc_opt "autoinstall_meta_data" fields with
+                           | Some (`String s) -> s | _ -> "" in
                          Ok { pr_profile_name; pr_cloud_init; pr_ipxe_script; pr_preseed;
                               pr_os_image_url; pr_os_image_sha256; pr_os_format;
+                              pr_os_family; pr_os_iso_url;
+                              pr_autoinstall_user_data; pr_autoinstall_meta_data;
                               pr_os_raw_zst_url; pr_os_raw_zst_sha256; pr_os_bmap_url;
                               pr_created_at })
   | _ -> Error "expected a JSON object"
@@ -1547,6 +1567,36 @@ let handle_provisioning_get_ipxe mac =
     ] in
     Cohttp_lwt_unix.Server.respond_string ~status:`OK ~headers
       ~body:r.pr_ipxe_script ()
+
+let handle_provisioning_get_user_data mac =
+  let mac = normalize_mac mac in
+  match Hashtbl.find_opt provisioning mac with
+  | None -> respond_error 404 ("No provisioning record for " ^ mac)
+  | Some r ->
+    if r.pr_autoinstall_user_data = "" then
+      respond_error 404 ("No autoinstall user-data for " ^ mac ^ " (os family is not ubuntu)")
+    else begin
+      let headers = Cohttp.Header.of_list [
+        ("Content-Type", "text/yaml; charset=utf-8")
+      ] in
+      Cohttp_lwt_unix.Server.respond_string ~status:`OK ~headers
+        ~body:r.pr_autoinstall_user_data ()
+    end
+
+let handle_provisioning_get_meta_data mac =
+  let mac = normalize_mac mac in
+  match Hashtbl.find_opt provisioning mac with
+  | None -> respond_error 404 ("No provisioning record for " ^ mac)
+  | Some r ->
+    if r.pr_autoinstall_meta_data = "" then
+      respond_error 404 ("No autoinstall meta-data for " ^ mac ^ " (os family is not ubuntu)")
+    else begin
+      let headers = Cohttp.Header.of_list [
+        ("Content-Type", "text/yaml; charset=utf-8")
+      ] in
+      Cohttp_lwt_unix.Server.respond_string ~status:`OK ~headers
+        ~body:r.pr_autoinstall_meta_data ()
+    end
 
 let handle_provisioning_get_preseed mac =
   let mac = normalize_mac mac in
@@ -1950,6 +2000,10 @@ let render_and_store_machine ?(base_url : string = "") (m : machine)
         pr_os_image_url = r.Hamac_provisioning.Provisioning_gen.os_image_url;
         pr_os_image_sha256 = r.Hamac_provisioning.Provisioning_gen.os_image_sha256;
         pr_os_format = r.Hamac_provisioning.Provisioning_gen.os_format;
+        pr_os_family = r.Hamac_provisioning.Provisioning_gen.os_family;
+        pr_os_iso_url = r.Hamac_provisioning.Provisioning_gen.os_iso_url;
+        pr_autoinstall_user_data = r.Hamac_provisioning.Provisioning_gen.autoinstall_user_data;
+        pr_autoinstall_meta_data = r.Hamac_provisioning.Provisioning_gen.autoinstall_meta_data;
         pr_os_raw_zst_url = r.Hamac_provisioning.Provisioning_gen.os_raw_zst_url;
         pr_os_raw_zst_sha256 = r.Hamac_provisioning.Provisioning_gen.os_raw_zst_sha256;
         pr_os_bmap_url = r.Hamac_provisioning.Provisioning_gen.os_bmap_url;
@@ -2175,6 +2229,10 @@ let http_handler conn req body =
       handle_provisioning_get_ipxe mac
   | `GET, ["provisioning"; mac; "preseed"] ->
       handle_provisioning_get_preseed mac
+  | `GET, ["provisioning"; mac; "user-data"] ->
+      handle_provisioning_get_user_data mac
+  | `GET, ["provisioning"; mac; "meta-data"] ->
+      handle_provisioning_get_meta_data mac
   | `DELETE, ["provisioning"; mac] ->
       handle_provisioning_delete mac
 

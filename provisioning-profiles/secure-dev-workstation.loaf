@@ -2,9 +2,9 @@
 % Copyright (C) 2025-2026 OCamlPro <contact@ocamlpro.com>
 %
 % Profil pour poste de développement sécurisé : même installation que
-% secure-workstation.loaf (Debian 12 netinstall, LUKS2 plein disque, TPM2,
-% Clevis/Tang optionnel via tang_url, repli passphrase) avec en plus la
-% chaîne de dev (bundle dev_toolchain : opam/Coq, VSCode).
+% secure-workstation.loaf (Ubuntu 26.04 LTS netinstall, LUKS2 plein disque,
+% TPM2, Clevis/Tang optionnel via tang_url, repli passphrase) avec en plus
+% la chaîne de dev (bundle dev_toolchain : opam/Coq, VSCode).
 %
 % En exploitation, les paramètres machine (username, luks_passphrase,
 % tang_url, opam_switch, opam_packages…) viennent de l'enregistrement de
@@ -14,15 +14,15 @@ loaf 0.1.
 use hamac 0.2.
 
 provisioning_profile secure_dev_workstation {
-  description "Poste de dev sécurisé : Debian 12 netinstall, LUKS2 + TPM2 + Tang optionnel, toolchain opam/Coq/VSCode".
+  description "Poste de dev sécurisé : Ubuntu 26.04 LTS netinstall, LUKS2 + TPM2 + Tang optionnel, toolchain opam/Coq/VSCode".
 
-  os "debian-12-amd64-netboot" {
+  os "ubuntu-26.04-amd64-netboot" {
     % Répertoire netboot de l'installateur (noyau 'linux', initrd
-    % 'initrd.gz') ; intégrité par HTTPS (deb.debian.org).
-    url "https://deb.debian.org/debian/dists/bookworm/main/installer-amd64/current/images/netboot/debian-installer/amd64/".
+    % 'initrd') ; intégrité par HTTPS (releases.ubuntu.com).
+    url "https://releases.ubuntu.com/resolute/netboot/amd64/".
     sha256 "0000000000000000000000000000000000000000000000000000000000000000".
     format netinstall.
-    family debian.
+    family ubuntu.
   }
 
   bundles [dev_workstation, dev_toolchain].

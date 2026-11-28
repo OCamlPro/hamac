@@ -21,6 +21,9 @@ set -e
 # Mounts idempotents : après un kexec, le noyau peut déjà avoir monté
 # certains fs (EBUSY) — sous set -e, un mount non gardé tuait init
 # (panic "Attempted to kill init" exitcode 0xff00).
+# Certains initrds (Ubuntu netboot) ne shipent pas les répertoires vides
+# /proc /sys /dev : les créer avant de monter.
+mkdir -p /proc /sys /dev
 /bin/busybox mount -t proc none /proc 2>/dev/null || true
 /bin/busybox mount -t sysfs none /sys 2>/dev/null || true
 /bin/busybox mount -t devtmpfs none /dev 2>/dev/null || mknod /dev/console c 5 1 || true
@@ -49,6 +52,7 @@ parse_cmdline() {
             hamac.disk=*) TARGET_DISK="${word#hamac.disk=}" ;;
             hamac.cluster=*) CLUSTER_NAME="${word#hamac.cluster=}" ;;
             hamac.master=*) MASTER_IP="${word#hamac.master=}" ;;
+            hamac.debug) HAMAC_DEBUG=1 ;;
         esac
     done
 }
@@ -65,6 +69,9 @@ CLUSTER_NAME="hamac-cluster"
 MASTER_IP=""
 
 parse_cmdline
+
+# Debug: drop to a shell right away when hamac.debug is on the cmdline.
+[ -n "$HAMAC_DEBUG" ] && exec /bin/sh
 
 # Second stage (after kexec into the installer kernel): hand over to the
 # pristine d-i init kept as /init.d-i in the hybrid initramfs.
@@ -169,9 +176,13 @@ sleep 2
 
 # Find network interface
 echo "[*] Waiting for network interface..."
+# sysfs peut ne pas être monté (ou /sys/class/net vide) selon l'initrd :
+# remonter si besoin, et ignorer un glob non développé (littéral "*").
+[ -d /sys/class/net ] || /bin/busybox mount -t sysfs none /sys 2>/dev/null || true
 IFACE=""
-for i in 1 2 3 4 5 6 7 8 9 10; do
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     for path in /sys/class/net/*; do
+        [ -d "$path" ] || continue
         iface="${path##*/}"
         if [ "$iface" != "lo" ]; then
             IFACE="$iface"
@@ -196,9 +207,45 @@ ip link set "$IFACE" up
 sleep 1
 
 echo "[*] Configuring network via DHCP..."
-if udhcpc -i "$IFACE" -q -n -t 10 2>/dev/null; then
+# dhcpc (binaire statique embarqué) en priorité : le busybox de certains
+# initrds (Ubuntu netboot) n'a ni udhcpc ni tftp. Replis : udhcpc, dhcpcd,
+# puis IP statique (QEMU user-net).
+DHCP_OK=0
+if command -v dhcpc >/dev/null 2>&1; then
+    if DHCP_OUT=$(dhcpc "$IFACE" 2>/dev/null); then
+        D_IP=$(echo "$DHCP_OUT" | sed -n 's/^IP=//p')
+        D_PREFIX=$(echo "$DHCP_OUT" | sed -n 's/^PREFIX=//p')
+        D_GW=$(echo "$DHCP_OUT" | sed -n 's/^GW=//p')
+        D_DNS=$(echo "$DHCP_OUT" | sed -n 's/^DNS=//p')
+        D_DOMAIN=$(echo "$DHCP_OUT" | sed -n 's/^DOMAIN=//p')
+        [ -n "$D_PREFIX" ] || D_PREFIX=24
+        if [ -n "$D_IP" ]; then
+            ip addr add "$D_IP/$D_PREFIX" dev "$IFACE" 2>/dev/null || true
+            if [ -n "$D_GW" ]; then ip route add default via "$D_GW" 2>/dev/null || true; fi
+            if [ -n "$D_DNS" ]; then
+                : > /etc/resolv.conf
+                [ -n "$D_DOMAIN" ] && echo "search $D_DOMAIN" >> /etc/resolv.conf
+                for d in $(echo "$D_DNS" | tr ',' ' '); do echo "nameserver $d" >> /etc/resolv.conf; done
+            fi
+            echo "[*] DHCP successful: $D_IP/$D_PREFIX gw=$D_GW"
+            DHCP_OK=1
+        fi
+    fi
+fi
+if [ "$DHCP_OK" = "0" ] && command -v udhcpc >/dev/null 2>&1 && udhcpc -i "$IFACE" -q -n -t 10 2>/dev/null; then
     echo "[*] DHCP successful"
-else
+    DHCP_OK=1
+fi
+if [ "$DHCP_OK" = "0" ] && command -v dhcpcd >/dev/null 2>&1; then
+    # dhcpcd -B bloque jusqu'au bail ; borner avec timeout si dispo
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 15 dhcpcd -4 -B -q -t 10 "$IFACE" 2>/dev/null && DHCP_OK=1
+    else
+        dhcpcd -4 -B -q -t 10 "$IFACE" 2>/dev/null && DHCP_OK=1
+    fi
+    [ "$DHCP_OK" = "1" ] && echo "[*] DHCP successful (dhcpcd)"
+fi
+if [ "$DHCP_OK" = "0" ]; then
     echo "[!] DHCP failed, trying static..."
     ip addr add 10.0.2.15/24 dev "$IFACE"
     ip route add default via 10.0.2.2
@@ -249,7 +296,7 @@ echo "[*] Registering with discovery server..."
 KVER=$(uname -r 2>/dev/null || echo 'minimal')
 JSON="{\"hostname\": \"$HOSTNAME\", \"ip_address\": \"$IP\", \"mac_address\": \"$MAC\", \"cpus\": $CPUS, \"memory_mb\": $MEM_MB, \"disk_gb\": $DISK_GB, \"metadata\": {\"boot_method\": \"pxe\", \"kernel\": \"$KVER\", \"role\": \"$NODE_ROLE\", \"install_mode\": \"$INSTALL_MODE\"}}"
 
-RESULT=$(wget -q -O - --header="Content-Type: application/json" --post-data="$JSON" "${DISCOVERY_SERVER}/register" 2>&1)
+RESULT=$(httppost "${DISCOVERY_SERVER}/register" "$JSON" 2>&1 || true)
 
 NODE_ID=""
 if echo "$RESULT" | grep -q '"id"'; then
@@ -258,7 +305,7 @@ if echo "$RESULT" | grep -q '"id"'; then
 else
     echo "[!] Registration failed: $RESULT"
     sleep 5
-    RESULT=$(wget -q -O - --header="Content-Type: application/json" --post-data="$JSON" "${DISCOVERY_SERVER}/register" 2>&1)
+    RESULT=$(httppost "${DISCOVERY_SERVER}/register" "$JSON" 2>&1 || true)
     if echo "$RESULT" | grep -q '"id"'; then
         NODE_ID=$(echo "$RESULT" | grep -o '"id":"[^"]*"' | cut -d'"' -f4)
     else
@@ -297,6 +344,8 @@ if wget -q -O "$PROV_DIR/record.json" "$PROV_URL" 2>/dev/null && \
     OS_URL=$(extract_str os_image_url)
     OS_SHA256=$(extract_str os_image_sha256)
     OS_FORMAT=$(extract_str os_format)
+    OS_FAMILY=$(extract_str os_family)
+    OS_ISO_URL=$(extract_str os_iso_url)
     # Assets dérivés pour install physique via bmaptool (cf.
     # provisioning.typ §3.1) : "" si le profil ne les fournit pas.
     OS_RAW_ZST_URL=$(extract_str os_raw_zst_url)
@@ -326,32 +375,6 @@ if wget -q -O "$PROV_DIR/record.json" "$PROV_URL" 2>/dev/null && \
     # Le disque cible est passé sur la ligne de commande du noyau
     # (partman-auto/disk=...), l'init le connaît mais le preseed statique non.
     if [ "$OS_FORMAT" = "netinstall" ]; then
-        echo "[*] netinstall: booting Debian installer via kexec (preseed from discovery)"
-        # The installer kernel/initrd come from the hamac PXE server (TFTP),
-        # not from the public mirror: the initrd we kexec into is the SAME
-        # hybrid initramfs served as /tftp/initramfs.img — it carries the NVMe
-        # modules that the stock netboot initrd lacks (no nvme udeb exists),
-        # and hamac.stage=2 makes this init exec /init.d-i (the pristine d-i
-        # init) once the installer kernel is up.
-        [ -z "$PXE_SERVER" ] && PXE_SERVER="$DISCOVERY_SERVER"
-        PRESEED_URL="${DISCOVERY_SERVER}/provisioning/${MAC}/preseed"
-        /bin/busybox tftp -g -r vmlinuz -l "$PROV_DIR/d-i-linux" "$PXE_SERVER" \
-            || { echo "[!] cannot fetch vmlinuz from tftp://$PXE_SERVER"; exec /bin/sh; }
-        /bin/busybox tftp -g -r initramfs.img -l "$PROV_DIR/d-i-initrd.img" "$PXE_SERVER" \
-            || { echo "[!] cannot fetch initramfs.img from tftp://$PXE_SERVER"; exec /bin/sh; }
-        # Preseed embarqué dans l'initrd : les paramètres noyau (preseed/url=...)
-        # n'atteignent pas debconf de façon fiable (les noms avec '/' ne passent
-        # pas par l'env de init), donc on télécharge le preseed et on le met dans
-        # un mini-cpio accolé à l'initrd — d-i le charge automatiquement
-        # (/preseed.cfg, cf. S30initrd-preseed). Le disque cible y est injecté
-        # aussi, à la place de partman-auto/disk= sur la cmdline.
-        /bin/busybox wget -q -O "$PROV_DIR/preseed.cfg" "$PRESEED_URL" \
-            || { echo "[!] cannot fetch preseed from $PRESEED_URL"; exec /bin/sh; }
-        echo "d-i partman-auto/disk string $DISK" >> "$PROV_DIR/preseed.cfg"
-        gunzip -c "$PROV_DIR/d-i-initrd.img" > "$PROV_DIR/d-i-initrd.raw"
-        ( cd "$PROV_DIR" && echo preseed.cfg | cpio -o -H newc 2>/dev/null ) >> "$PROV_DIR/d-i-initrd.raw"
-        gzip -c "$PROV_DIR/d-i-initrd.raw" > "$PROV_DIR/d-i-initrd.img"
-        echo "[*] preseed embedded in initrd (partman-auto/disk=$DISK)"
         # kexec binaire standalone, sinon applet busybox (si compilée avec
         # CONFIG_KEXEC) : `busybox kexec` a la même interface.
         KEXEC="kexec"
@@ -364,6 +387,68 @@ if wget -q -O "$PROV_DIR/record.json" "$PROV_URL" 2>/dev/null && \
                 exec /bin/sh
             fi
         fi
+        [ -z "$PXE_SERVER" ] && PXE_SERVER="$DISCOVERY_SERVER"
+
+        # Branche Ubuntu : le netboot Ubuntu (26.04+) n'est PAS un d-i mais un
+        # live casper. On kexec dans le noyau + initrd casper servis par le
+        # serveur PXE hamac (vmlinuz-ubuntu / initramfs-ubuntu.img), avec
+        # l'autoinstall subiquity et le seed NoCloud du discovery :
+        #   autoinstall ds=nocloud-net;s=<discovery>/provisioning/<mac>/
+        #     -> user-data/meta-data = autoinstall généré par hamac (LUKS2
+        #        plein disque, TPM2, compte admin)
+        #   iso-url=<os_iso_url> -> casper télécharge l'ISO live (squashfs)
+        # hamac.stage=2 : notre init passe la main à l'init casper (init.d-i).
+        if [ "$OS_FAMILY" = "ubuntu" ]; then
+            echo "[*] netinstall ubuntu: booting casper live installer via kexec (autoinstall from discovery)"
+            [ -z "$OS_ISO_URL" ] && OS_ISO_URL="https://releases.ubuntu.com/26.04/ubuntu-26.04-live-server-amd64.iso"
+            echo "[*] iso-url=$OS_ISO_URL"
+            tftpget "$PXE_SERVER" vmlinuz-ubuntu "$PROV_DIR/u-linux" \
+                || wget -q -O "$PROV_DIR/u-linux" "${DISCOVERY_SERVER}/pxe/vmlinuz-ubuntu" \
+                || { echo "[!] cannot fetch vmlinuz-ubuntu"; exec /bin/sh; }
+            tftpget "$PXE_SERVER" initramfs-ubuntu.img "$PROV_DIR/u-initrd.img" \
+                || wget -q -O "$PROV_DIR/u-initrd.img" "${DISCOVERY_SERVER}/pxe/initramfs-ubuntu.img" \
+                || { echo "[!] cannot fetch initramfs-ubuntu.img"; exec /bin/sh; }
+            echo "[*] $KEXEC -l: autoinstall ds=nocloud-net;s=${PROV_URL}/ iso-url=$OS_ISO_URL"
+            $KEXEC -l "$PROV_DIR/u-linux" \
+                --initrd="$PROV_DIR/u-initrd.img" \
+                --append="console=tty0 ip=dhcp hamac.stage=2 boot=casper autoinstall ds=nocloud-net;s=${PROV_URL}/ iso-url=${OS_ISO_URL}" \
+                || { echo "[!] kexec -l failed"; exec /bin/sh; }
+            sync
+            echo "[*] kexec -e (Ubuntu live installer takes over)"
+            $KEXEC -e
+            echo "[!] kexec -e returned (should not happen)"
+            exec /bin/sh
+        fi
+
+        echo "[*] netinstall: booting Debian installer via kexec (preseed from discovery)"
+        # The installer kernel/initrd come from the hamac PXE server (TFTP),
+        # not from the public mirror: the initrd we kexec into is the SAME
+        # hybrid initramfs served as /tftp/initramfs.img — it carries the NVMe
+        # modules that the stock netboot initrd lacks (no nvme udeb exists),
+        # and hamac.stage=2 makes this init exec /init.d-i (the pristine d-i
+        # init) once the installer kernel is up.
+        PRESEED_URL="${DISCOVERY_SERVER}/provisioning/${MAC}/preseed"
+        tftpget "$PXE_SERVER" vmlinuz "$PROV_DIR/d-i-linux" \
+            || wget -q -O "$PROV_DIR/d-i-linux" "${DISCOVERY_SERVER}/pxe/vmlinuz" \
+            || { echo "[!] cannot fetch vmlinuz (tftp://$PXE_SERVER or ${DISCOVERY_SERVER}/pxe/vmlinuz)"; exec /bin/sh; }
+        tftpget "$PXE_SERVER" initramfs.img "$PROV_DIR/d-i-initrd.img" \
+            || wget -q -O "$PROV_DIR/d-i-initrd.img" "${DISCOVERY_SERVER}/pxe/initramfs.img" \
+            || { echo "[!] cannot fetch initramfs.img (tftp://$PXE_SERVER or ${DISCOVERY_SERVER}/pxe/initramfs.img)"; exec /bin/sh; }
+        # Preseed embarqué dans l'initrd : les paramètres noyau (preseed/url=...)
+        # n'atteignent pas debconf de façon fiable (les noms avec '/' ne passent
+        # pas par l'env de init), donc on télécharge le preseed et on le met dans
+        # un mini-cpio accolé à l'initrd — d-i le charge automatiquement
+        # (/preseed.cfg, cf. S30initrd-preseed). Le disque cible y est injecté
+        # aussi, à la place de partman-auto/disk= sur la cmdline.
+        /bin/busybox wget -q -O "$PROV_DIR/preseed.cfg" "$PRESEED_URL" \
+            || { echo "[!] cannot fetch preseed from $PRESEED_URL"; exec /bin/sh; }
+        echo "d-i partman-auto/disk string $DISK" >> "$PROV_DIR/preseed.cfg"
+        # Le noyau déballe les segments cpio concaténés, chacun optionnellement
+        # compressé : on append juste le preseed en mini-cpio gzip, sans
+        # décompresser/recompresser l'initrd (économie de RAM et de temps).
+        ( cd "$PROV_DIR" && echo preseed.cfg | cpio -o -H newc 2>/dev/null | gzip -c ) >> "$PROV_DIR/d-i-initrd.img" \
+            || { echo "[!] cannot append preseed to initrd"; exec /bin/sh; }
+        echo "[*] preseed embedded in initrd (partman-auto/disk=$DISK)"
         echo "[*] $KEXEC -l: preseed/url=$PRESEED_URL partman-auto/disk=$DISK"
         $KEXEC -l "$PROV_DIR/d-i-linux" \
             --initrd="$PROV_DIR/d-i-initrd.img" \
@@ -523,9 +608,7 @@ META
     sleep 1
 
     # Notifie le discovery server que l'install est fini
-    wget -q -O /dev/null --header="Content-Type: application/json" \
-        --post-data="{\"status\":\"installed\",\"type\":\"hamac\",\"profile\":\"$PROFILE_NAME\"}" \
-        "${DISCOVERY_SERVER}/nodes/${NODE_ID}/status" 2>/dev/null || true
+    httppost "${DISCOVERY_SERVER}/nodes/${NODE_ID}/status" "{\"status\":\"installed\",\"type\":\"hamac\",\"profile\":\"$PROFILE_NAME\"}" >/dev/null 2>&1 || true
 
     echo ""
     echo "============================================"

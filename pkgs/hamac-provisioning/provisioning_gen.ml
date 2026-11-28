@@ -60,6 +60,11 @@ type rendered_profile = {
   os_image_url: string;
   os_image_sha256: string;
   os_format: string;
+  os_family: string;        (** debian | ubuntu | ... *)
+  os_iso_url: string;       (** ISO live pour netboot casper (ubuntu), "" sinon *)
+  autoinstall_user_data: string;  (** user-data NoCloud autoinstall (subiquity),
+                                       "" si famille != ubuntu *)
+  autoinstall_meta_data: string;  (** meta-data NoCloud associé *)
   os_raw_zst_url: string;      (** "" si absent, cf. os_image_spec *)
   os_raw_zst_sha256: string;
   os_bmap_url: string;
@@ -247,7 +252,16 @@ let dedup_packages (v : Yaml.value) : Yaml.value =
 (* ============================================================ *)
 
 let render_ipxe (os : os_image_spec) : string =
-  let base = Filename.dirname os.os_url in
+  (* netinstall : os_url est un répertoire (terminé par '/') — c'est lui
+     qu'on veut, pas son parent (Filename.dirname enlèverait le dernier
+     composant). Autres formats : os_url est un fichier image, on prend
+     son répertoire. *)
+  let base =
+    if os.os_format = "netinstall" then
+      (if String.ends_with ~suffix:"/" os.os_url
+       then String.sub os.os_url 0 (String.length os.os_url - 1)
+       else os.os_url)
+    else Filename.dirname os.os_url in
   let lines = [
     "#!ipxe";
     "# Généré par hamac (provisioning_gen)";
@@ -255,10 +269,16 @@ let render_ipxe (os : os_image_spec) : string =
     "";
     "set base-url " ^ base;
   ] @ (if os.os_format = "netinstall" then
-      (* répertoire netboot d-i : noyau 'linux' + initrd 'initrd.gz' *)
-      [ Printf.sprintf "kernel %s/linux" base;
-        Printf.sprintf "initrd %s/initrd.gz" base;
-        "boot" ]
+      if os.os_family = "ubuntu" then
+        (* répertoire netboot Ubuntu (casper) : noyau 'linux' + initrd 'initrd' *)
+        [ Printf.sprintf "kernel %s/linux" base;
+          Printf.sprintf "initrd %s/initrd" base;
+          "boot" ]
+      else
+        (* répertoire netboot d-i : noyau 'linux' + initrd 'initrd.gz' *)
+        [ Printf.sprintf "kernel %s/linux" base;
+          Printf.sprintf "initrd %s/initrd.gz" base;
+          "boot" ]
     else
       [ Printf.sprintf "kernel %s/vmlinuz initrd=initrd.img boot=live components" base;
         Printf.sprintf "initrd %s/initrd.img" base;
@@ -320,6 +340,12 @@ let render_preseed (profile : provisioning_profile_manifest)
       | _ -> "hamac-" ^ (if machine_mac = "" then "node" else
                            String.concat "-" (String.split_on_char ':' machine_mac)) in
     let esc = preseed_escape in
+    (* Miroir apt selon la famille de l'OS : Ubuntu -> archive.ubuntu.com,
+       Debian (défaut) -> deb.debian.org. La suite est celle de l'initrd
+       netboot (codename embarqué), pas besoin de la repréciser. *)
+    let mirror_host, mirror_dir =
+      if os.os_family = "ubuntu" then "archive.ubuntu.com", "/ubuntu"
+      else "deb.debian.org", "/debian" in
     let seed_lines =
       if public_base_url <> "" && machine_mac <> "" then
         let base = String.trim public_base_url in
@@ -351,8 +377,8 @@ let render_preseed (profile : provisioning_profile_manifest)
       Printf.sprintf "d-i netcfg/get_hostname string %s" (esc hostname);
       "d-i netcfg/get_domain string intranet";
       "d-i mirror/country string manual";
-      "d-i mirror/http/hostname string deb.debian.org";
-      "d-i mirror/http/directory string /debian";
+      Printf.sprintf "d-i mirror/http/hostname string %s" mirror_host;
+      Printf.sprintf "d-i mirror/http/directory string %s" mirror_dir;
       "d-i mirror/http/proxy string";
       "d-i clock-setup/utc boolean true";
       "d-i time/zone string Europe/Paris";
@@ -418,6 +444,197 @@ let render_preseed (profile : provisioning_profile_manifest)
       "d-i finish-install/keep-consoles boolean true";
     ] @ List.map (fun l -> l) profile.pp_preseed_extra in
     Ok (String.concat "\n" lines ^ "\n")
+  end
+
+(* ============================================================ *)
+(* Autoinstall Ubuntu (netboot casper + subiquity)               *)
+(* ============================================================ *)
+
+(** Valeur booléenne d'un paramètre machine. *)
+let param_bool (params : (string * param_value) list) (name : string)
+    ~(default : bool) : bool =
+  match List.assoc_opt name params with
+  | Some (PBool b) -> b
+  | Some (PString s) -> (match String.lowercase_ascii s with
+      | "true" | "1" | "yes" -> true
+      | _ -> false)
+  | _ -> default
+
+(** Valeur liste de chaînes d'un paramètre machine. *)
+let param_str_list (params : (string * param_value) list) (name : string)
+    : string list =
+  match List.assoc_opt name params with
+  | Some (PList items) ->
+    List.filter_map (function PString s -> Some s | _ -> None) items
+  | _ -> []
+
+(** Échappe une chaîne pour un scalaire YAML entre double quotes. *)
+let yaml_dquote s =
+  let b = Buffer.create (String.length s + 2) in
+  Buffer.add_char b '"';
+  String.iter (fun c ->
+    match c with
+    | '"' -> Buffer.add_string b "\\\""
+    | '\\' -> Buffer.add_string b "\\\\"
+    | c -> Buffer.add_char b c) s;
+  Buffer.add_char b '"';
+  Buffer.contents b
+
+(** URL de l'ISO liveservant à casper en netboot Ubuntu : paramètre machine
+    [iso_url] prioritaire, sinon dérivé de [os_url] et du nom d'image —
+    https://releases.ubuntu.com/resolute/netboot/amd64/ avec image
+    "ubuntu-26.04-amd64-netboot" donne
+    https://releases.ubuntu.com/26.04/ubuntu-26.04-live-server-amd64.iso. *)
+let ubuntu_iso_url (os : os_image_spec)
+    ~(params : (string * param_value) list) : string option =
+  match param_str params "iso_url" with
+  | Some u when u <> "" -> Some u
+  | _ ->
+    let prefix = os.os_url in
+    match String.index_opt prefix ':' with
+    | Some i when i + 3 <= String.length prefix
+                  && String.sub prefix i 3 = "://" ->
+      let scheme = String.sub prefix 0 i in
+      let rest = String.sub prefix (i + 3) (String.length prefix - i - 3) in
+      (match String.index_opt rest '/' with
+       | Some j ->
+         let host = String.sub rest 0 j in
+         (match String.split_on_char '-' os.os_image_name with
+          | "ubuntu" :: ver :: _
+            when ver <> ""
+                 && String.for_all
+                      (fun c -> c = '.' || (c >= '0' && c <= '9')) ver ->
+            Some (Printf.sprintf "%s://%s/%s/ubuntu-%s-live-server-amd64.iso"
+                    scheme host ver ver)
+          | _ -> None)
+       | None -> None)
+    | _ -> None
+
+(** user-data NoCloud (subiquity autoinstall) + meta-data pour un profil
+    Ubuntu netinstall : plein disque chiffré LUKS2 (dm_crypt + LVM, swap chiffré),
+    enregistrement TPM2 (PCR 7+11) et Clevis/Tang optionnel, compte admin avec
+    mot de passe initial forcé au changement au premier login. Retourne
+    ("", "") pour les autres familles. *)
+let render_autoinstall (profile : provisioning_profile_manifest)
+    ~(params : (string * param_value) list)
+    ~(machine_mac : string) : (string * string, error) Stdlib.result =
+  let ( let* ) = Stdlib.Result.bind in
+  let os = profile.pp_os in
+  if os.os_family <> "ubuntu" || os.os_format <> "netinstall" then Ok ("", "")
+  else begin
+    let* luks_passphrase =
+      match param_str params "luks_passphrase" with
+      | Some p when p <> "" -> Ok p
+      | _ -> Error (Missing_preseed_param (profile.pp_name, "luks_passphrase")) in
+    let tang_url = param_str params "tang_url" |> Option.value ~default:"" in
+    let username = param_str params "username" |> Option.value ~default:"ubuntu" in
+    let full_name = param_str params "full_name" |> Option.value ~default:username in
+    let initial_password = param_str params "initial_password" |> Option.value ~default:"" in
+    let ssh_keys = param_str_list params "ssh_public_keys" in
+    let install_desktop = param_bool params "install_desktop" ~default:false in
+    let opam_switch = param_str params "opam_switch" |> Option.value ~default:"" in
+    let opam_packages = param_str params "opam_packages" |> Option.value ~default:"" in
+    let install_vscode = param_bool params "install_vscode" ~default:false in
+    let macflat =
+      if machine_mac = "" then "node"
+      else String.concat "-" (String.split_on_char ':' machine_mac) in
+    let hostname =
+      match param_str params "hostname" with
+      | Some h when h <> "" -> h
+      | _ -> "hamac-" ^ macflat in
+    let q = yaml_dquote in
+    let luks = q luks_passphrase in
+    (* Le device LUKS n'a pas un nom fixe côté curtin : on le retrouve dans
+       /dev/mapper au moment du late-command. *)
+    let luksdev = "$(ls /dev/mapper/ | grep -v '^control$' | head -n 1)" in
+    let packages = [
+      "openssh-server";
+      "cryptsetup-initramfs";
+      "clevis-initramfs";
+      "cloud-init";
+      "git";
+    ] @ (if install_desktop then [ "ubuntu-desktop-minimal" ] else [])
+      @ (if install_vscode then [ "apt-transport-https"; "gpg" ] else []) in
+    let late = [
+      (* compte admin : sudo + mot de passe initial (changé au 1er login) *)
+      Printf.sprintf "curtin in-target -- usermod -aG sudo %s" username;
+    ] @ (if initial_password <> "" then [
+        Printf.sprintf "echo %s | curtin in-target -- chpasswd"
+          (q (username ^ ":" ^ initial_password));
+        Printf.sprintf "curtin in-target -- chage -d 0 %s" username;
+      ] else [])
+      @ (match ssh_keys with
+         | [] -> []
+         | keys ->
+           let ak = String.concat "\\n" (List.map q keys) in
+           [ Printf.sprintf
+               "curtin in-target -- sh -c 'install -d -m 700 -o %s -g %s /home/%s/.ssh && printf \"%%s\\n\" \"%s\" >> /home/%s/.ssh/authorized_keys && chown %s:%s /home/%s/.ssh/authorized_keys && chmod 600 /home/%s/.ssh/authorized_keys'"
+               username username username ak username username username username username ])
+      @ (* TPM2 PCR 7+11 en plus de la passphrase (déverrouillage auto sur la
+           machine, passphrase en repli) *)
+      [ Printf.sprintf
+          "curtin in-target -- sh -c 'printf \"%%s\" %s | systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7+11 --key-file=- /dev/mapper/%s 2>/dev/null || true'"
+          luks luksdev ]
+      @ (if tang_url = "" then [] else [
+          Printf.sprintf
+            "curtin in-target -- sh -c 'echo %s | clevis luks bind -y -k - -d /dev/mapper/%s tang {\"url\":%s} 2>/dev/null || true'"
+            luks luksdev (q tang_url) ])
+      @ (if install_vscode then [
+          "curtin in-target -- sh -c 'wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/packages.microsoft.gpg && echo \"deb [arch=amd64 signed-by=/usr/share/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main\" > /etc/apt/sources.list.d/vscode.list && apt-get update && apt-get install -y code'"
+        ] else [])
+      @ (if opam_packages <> "" || opam_switch <> "" then [
+          "curtin in-target -- apt-get install -y opam build-essential pkg-config m4 bubblewrap unzip";
+          Printf.sprintf "curtin in-target -- sudo -u %s opam init --bare --disable-sandboxing -y%s"
+            username
+            (if opam_switch = "" then "" else " " ^ opam_switch);
+        ] @ (if opam_packages = "" then [] else [
+          Printf.sprintf "curtin in-target -- sudo -u %s opam install -y %s"
+            username opam_packages
+        ]) else []) in
+    let storage = [
+      "  storage:";
+      "    config:";
+      "      - { type: disk, id: disk0, ptable: gpt, wipe: superblock, grub_device: true, match: { size: largest } }";
+      "      - { type: partition, id: esp, device: disk0, number: 1, size: 1G, flag: boot, wipe: superblock }";
+      "      - { type: partition, id: boot, device: disk0, number: 2, size: 1G, wipe: superblock }";
+      "      - { type: partition, id: cryptpart, device: disk0, number: 3, size: -1, wipe: superblock }";
+      "      - { type: dm_crypt, id: crypt0, volume: cryptpart, key: " ^ luks ^ " }";
+      "      - { type: lvm_volgroup, id: vg0, name: vg0, devices: [ crypt0 ] }";
+      "      - { type: lvm_partition, id: swaplv, volgroup: vg0, name: swap, size: 8G }";
+      "      - { type: lvm_partition, id: rootlv, volgroup: vg0, name: root, size: -1 }";
+      "      - { type: format, id: fs-esp, volume: esp, fstype: fat32, mount: /boot/efi }";
+      "      - { type: format, id: fs-boot, volume: boot, fstype: ext4, mount: /boot }";
+      "      - { type: format, id: fs-root, volume: rootlv, fstype: ext4, mount: / }";
+      "      - { type: format, id: fs-swap, volume: swaplv, fstype: swap }";
+    ] in
+    let lines = [
+      "#cloud-config";
+      "# Autoinstall généré par hamac (provisioning_gen) pour le profil '"
+      ^ profile.pp_name ^ "'";
+      "# Ubuntu netboot (casper) + subiquity autoinstall : plein disque LUKS2";
+      "# (dm_crypt + LVM, swap chiffré), TPM2 PCR 7+11, Clevis/Tang optionnel.";
+      "# Consommé via NoCloud : ds=nocloud-net;s=<discovery>/provisioning/<mac>/";
+      "autoinstall:";
+      "  version: 1";
+      "  locale: fr_FR.UTF-8";
+      "  keyboard: { layout: fr }";
+      "  timezone: Europe/Paris";
+      "  identity:";
+      "    hostname: " ^ hostname;
+      "    username: " ^ username;
+      "    fullname: " ^ q full_name;
+      "  ssh:";
+      "    install-server: true";
+      "    allow-pw: true";
+    ] @ storage @ [
+      "  packages:";
+    ] @ List.map (fun p -> "    - " ^ p) packages @ [
+      "  late-commands:";
+    ] @ List.map (fun c -> "    - " ^ c) late in
+    let user_data = String.concat "\n" lines ^ "\n" in
+    let meta_data =
+      "instance-id: hamac-" ^ macflat ^ "\nlocal-hostname: " ^ hostname ^ "\n" in
+    Ok (user_data, meta_data)
   end
 
 (* ============================================================ *)
@@ -564,6 +781,12 @@ let render
   let ipxe_script = render_ipxe profile.pp_os in
   let* preseed = render_preseed profile ~params:preseed_params
                    ~public_base_url ~machine_mac in
+  let* autoinstall_user_data, autoinstall_meta_data =
+    render_autoinstall profile ~params:preseed_params ~machine_mac in
+  let os_iso_url =
+    if profile.pp_os.os_family = "ubuntu"
+    then Option.value ~default:"" (ubuntu_iso_url profile.pp_os ~params:preseed_params)
+    else "" in
   Ok {
     profile_name = profile.pp_name;
     cloud_init;
@@ -572,6 +795,10 @@ let render
     os_image_url = profile.pp_os.os_url;
     os_image_sha256 = profile.pp_os.os_sha256;
     os_format = profile.pp_os.os_format;
+    os_family = os_family;
+    os_iso_url;
+    autoinstall_user_data;
+    autoinstall_meta_data;
     os_raw_zst_url = profile.pp_os.os_raw_zst_url;
     os_raw_zst_sha256 = profile.pp_os.os_raw_zst_sha256;
     os_bmap_url = profile.pp_os.os_bmap_url;

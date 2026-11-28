@@ -331,8 +331,15 @@ let run_provision_dryrun () =
       print_string r.preseed;
       print_endline ""
     end;
-    Printf.printf "=== OS ===\nurl: %s\nsha256: %s\nformat: %s\n"
-      r.os_image_url r.os_image_sha256 r.os_format
+    if r.autoinstall_user_data <> "" then begin
+      print_endline "=== autoinstall user-data (NoCloud) ===";
+      print_string r.autoinstall_user_data;
+      print_endline "=== autoinstall meta-data ===";
+      print_string r.autoinstall_meta_data;
+      print_endline ""
+    end;
+    Printf.printf "=== OS ===\nurl: %s\nsha256: %s\nformat: %s\nfamily: %s\niso_url: %s\n"
+      r.os_image_url r.os_image_sha256 r.os_format r.os_family r.os_iso_url
 
 let run_provision_push () =
   if !provision_mac = "" then begin

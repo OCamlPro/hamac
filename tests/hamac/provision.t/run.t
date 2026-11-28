@@ -69,6 +69,8 @@ produits sans contacter de machine ni de serveur de découverte.
   url: https://cdimage.debian.org/cdimage/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
   sha256: 0000000000000000000000000000000000000000000000000000000000000000
   format: qcow2
+  family: debian
+  iso_url: 
 
 Un paramètre obligatoire du bundle non fourni est une erreur, pas un rendu
 partiel. On retire du profil le sous-bloc des paramètres du bundle :
