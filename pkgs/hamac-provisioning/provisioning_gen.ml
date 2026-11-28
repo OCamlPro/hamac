@@ -606,9 +606,14 @@ let render_autoinstall (profile : provisioning_profile_manifest)
       "      - { type: lvm_volgroup, id: vg0, name: vg0, devices: [ crypt0 ] }";
       "      - { type: lvm_partition, id: swaplv, volgroup: vg0, name: swap, size: 8G }";
       "      - { type: lvm_partition, id: rootlv, volgroup: vg0, name: root, size: -1 }";
-      "      - { type: format, id: fs-esp, volume: esp, fstype: fat32, mount: /boot/efi }";
-      "      - { type: format, id: fs-boot, volume: boot, fstype: ext4, mount: /boot }";
-      "      - { type: format, id: fs-root, volume: rootlv, fstype: ext4, mount: / }";
+      (* subiquity 26.04 : 'mount' n'est plus un champ de 'format' mais une
+         action séparée qui référence l'id du format *)
+      "      - { type: format, id: fs-esp, volume: esp, fstype: fat32 }";
+      "      - { type: mount, id: mnt-esp, device: fs-esp, path: /boot/efi }";
+      "      - { type: format, id: fs-boot, volume: boot, fstype: ext4 }";
+      "      - { type: mount, id: mnt-boot, device: fs-boot, path: /boot }";
+      "      - { type: format, id: fs-root, volume: rootlv, fstype: ext4 }";
+      "      - { type: mount, id: mnt-root, device: fs-root, path: / }";
       "      - { type: format, id: fs-swap, volume: swaplv, fstype: swap }";
     ] in
     let lines = [
