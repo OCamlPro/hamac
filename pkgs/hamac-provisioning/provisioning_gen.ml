@@ -599,9 +599,12 @@ let render_autoinstall (profile : provisioning_profile_manifest)
       "  storage:";
       "    config:";
       "      - { type: disk, id: disk0, ptable: gpt, wipe: superblock, grub_device: true, match: { size: largest } }";
-      "      - { type: partition, id: esp, device: disk0, number: 1, size: 1G, flag: boot, wipe: superblock }";
-      "      - { type: partition, id: boot, device: disk0, number: 2, size: 1G, wipe: superblock }";
-      "      - { type: partition, id: cryptpart, device: disk0, number: 3, size: -1, wipe: superblock }";
+      (* partition bios_grub : boot legacy (CSM/PXE BIOS, ex. ASUS avec CSM activé) —
+         sinon grub-pc refuse de s'installer (blocklists) en GPT sans elle *)
+      "      - { type: partition, id: biosboot, device: disk0, number: 1, size: 1M, flag: bios_grub, wipe: superblock }";
+      "      - { type: partition, id: esp, device: disk0, number: 2, size: 1G, flag: boot, wipe: superblock }";
+      "      - { type: partition, id: boot, device: disk0, number: 3, size: 1G, wipe: superblock }";
+      "      - { type: partition, id: cryptpart, device: disk0, number: 4, size: -1, wipe: superblock }";
       "      - { type: dm_crypt, id: crypt0, volume: cryptpart, key: " ^ luks ^ " }";
       "      - { type: lvm_volgroup, id: vg0, name: vg0, devices: [ crypt0 ] }";
       "      - { type: lvm_partition, id: swaplv, volgroup: vg0, name: swap, size: 8G }";
