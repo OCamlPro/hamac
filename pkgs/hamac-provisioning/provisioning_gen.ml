@@ -652,7 +652,7 @@ let render_autoinstall (profile : provisioning_profile_manifest)
       "  packages:";
     ] @ List.map (fun p -> "    - " ^ p) packages @ [
       "  late-commands:";
-    ] @ List.map (fun c -> "    - " ^ c) late in
+    ] @ List.map (fun c -> "    - " ^ q c) late in
     let user_data = String.concat "\n" lines ^ "\n" in
     let meta_data =
       "instance-id: hamac-" ^ macflat ^ "\nlocal-hostname: " ^ hostname ^ "\n" in
