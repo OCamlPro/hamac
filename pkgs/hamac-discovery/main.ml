@@ -2032,6 +2032,19 @@ let handle_machines_list () =
   let entries = Hashtbl.fold (fun _ m acc -> machine_to_json m :: acc) machines [] in
   respond_json ~status:`OK (`Assoc ["machines", `List entries])
 
+(** GET /api/unassigned — nœuds vus en PXE (POST /register) qui n'ont ni
+    machine ni record de provisioning. Use case provisioning local : une
+    machine neuve branchée à côté de la machine d'admin boote en PXE,
+    s'enregistre, et l'admin voit sa MAC ici sans la relever à la main ;
+    il lui assigne ensuite un profil (POST /api/machines ou
+    POST /provisioning/<mac>), ce qui rend le record et whiteliste la MAC. *)
+let handle_unassigned () =
+  let entries = Hashtbl.fold (fun _ n acc ->
+    let mac = normalize_mac n.mac_address in
+    if Hashtbl.mem machines mac || Hashtbl.mem provisioning mac then acc
+    else node_to_json n :: acc) nodes [] in
+  respond_json ~status:`OK (`Assoc ["unassigned", `List entries])
+
 let handle_machine_get mac =
   let mac = normalize_mac mac in
   match Hashtbl.find_opt machines mac with
@@ -2257,6 +2270,9 @@ let http_handler conn req body =
   (* Machines (mode b : mac + profil + params, rendu auto par le discovery) *)
   | `GET, ["api"; "machines"] ->
       handle_machines_list ()
+  (* Nœuds PXE enregistrés mais sans profil assigné (provisioning local) *)
+  | `GET, ["api"; "unassigned"] ->
+      handle_unassigned ()
   | `POST, ["api"; "machines"] ->
       Cohttp_lwt.Body.to_string body >>= fun body_str ->
       handle_machine_create ~base_url:(base_url_of_req req) body_str
@@ -2316,7 +2332,10 @@ let () =
   Printf.printf "  GET    /provisioning/<mac>/cloud-init - Cloud-init YAML\n";
   Printf.printf "  GET    /provisioning/<mac>/ipxe        - iPXE script\n";
   Printf.printf "  GET    /provisioning/<mac>/preseed     - preseed d-i (format netinstall)\n";
+  Printf.printf "  GET    /provisioning/<mac>/user-data   - autoinstall user-data (NoCloud, ubuntu)\n";
+  Printf.printf "  GET    /provisioning/<mac>/meta-data   - autoinstall meta-data (NoCloud, ubuntu)\n";
   Printf.printf "  DELETE /provisioning/<mac>    - Remove profile\n";
+  Printf.printf "  GET    /api/unassigned        - PXE nodes without an assigned profile (local provisioning)\n";
   Printf.printf "  GET    /api/allowed-macs      - List allowed MAC entries\n";
   Printf.printf "  POST   /api/allowed-macs      - Add a MAC ({mac,label})\n";
   Printf.printf "  DELETE /api/allowed-macs/<mac> - Remove a MAC\n";

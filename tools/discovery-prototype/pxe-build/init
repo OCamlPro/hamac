@@ -52,6 +52,7 @@ parse_cmdline() {
             hamac.disk=*) TARGET_DISK="${word#hamac.disk=}" ;;
             hamac.cluster=*) CLUSTER_NAME="${word#hamac.cluster=}" ;;
             hamac.master=*) MASTER_IP="${word#hamac.master=}" ;;
+            hamac.wait=*) HAMAC_WAIT="${word#hamac.wait=}" ;;
             hamac.debug) HAMAC_DEBUG=1 ;;
         esac
     done
@@ -67,6 +68,10 @@ INSTALL_MODE="none"
 TARGET_DISK=""
 CLUSTER_NAME="hamac-cluster"
 MASTER_IP=""
+# Secondes d'attente d'un record de provisioning avant fallback : en mode
+# local (admin physiquement à côté), la MAC est inconnue au départ —
+# l'admin l'assigne depuis l'UI/API hamac pendant que la machine attend ici.
+HAMAC_WAIT=600
 
 parse_cmdline
 
@@ -326,8 +331,25 @@ PROV_DIR="/tmp/hamac-provisioning"
 mkdir -p "$PROV_DIR"
 
 # On essaie d'abord le format JSON (riche, qui contient l'URL d'image).
-# Si 404 → pas de record, on fallback sur $INSTALL_MODE.
+# Si 404 → pas de record : on attend (hamac.wait, défaut 600 s) que
+# l'admin assigne un profil à cette MAC (GET /api/unassigned côté discovery
+# liste les MAC vues en PXE mais sans record), puis on fallback sur
+# $INSTALL_MODE.
 PROV_URL="${DISCOVERY_SERVER}/provisioning/${MAC}"
+elapsed=0
+while true; do
+    if wget -q -O "$PROV_DIR/record.json" "$PROV_URL" 2>/dev/null && \
+       [ -s "$PROV_DIR/record.json" ] && \
+       grep -q '"profile_name"' "$PROV_DIR/record.json"; then
+        break
+    fi
+    if [ "$elapsed" -ge "$HAMAC_WAIT" ]; then
+        break
+    fi
+    echo "[*] Pas encore de record de provisioning pour $MAC — attente de l'assignation admin (hamac UI/API, /api/unassigned) [${elapsed}s/${HAMAC_WAIT}s]"
+    sleep 15
+    elapsed=$((elapsed + 15))
+done
 if wget -q -O "$PROV_DIR/record.json" "$PROV_URL" 2>/dev/null && \
    [ -s "$PROV_DIR/record.json" ] && \
    grep -q '"profile_name"' "$PROV_DIR/record.json"; then

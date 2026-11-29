@@ -13,12 +13,26 @@
 #   ALLOWED_MACS      : CSV de MACs (compat backward, déprécié). Si fourni,
 #                       elles sont injectées au démarrage en plus de celles
 #                       polled depuis le discovery.
+#   LOCAL_PXE         : "1" = provisioning local : lien direct machine-admin
+#                       (câble entre les deux), PAS d'autre DHCP sur le segment.
+#                       On fait alors nous-mêmes le DHCP (plage 10.99.0.x) +
+#                       le forwarding DNS, on ne filtre aucune MAC (plus de
+#                       dhcp-ignore), et on répond à tout client PXE. Use case :
+#                       l'admin branche une machine neuve à côté de lui, la
+#                       machine boote en PXE, s'enregistre (POST /register),
+#                       apparaît dans GET /api/unassigned du discovery, et
+#                       l'admin lui assigne un profil depuis sa machine — sans
+#                       relever la MAC à la main. La machine attend le record
+#                       (pxe-build/init, hamac.wait=600s par défaut).
+#                       Nécessite le NAT/route sur la machine d'admin vers son
+#                       uplink (cf. tools/local-provisioning/README.md).
 #   LISTEN_ADDRESS    : IP du host sur laquelle écouter (défaut: 0.0.0.0)
 #   POLL_INTERVAL     : période (s) de poll du discovery (défaut: 30)
 #   LOG_DHCP          : "1" pour activer `log-dhcp` (verbose)
 set -eu
 
 INTERFACE="${INTERFACE:-eth0}"
+LOCAL_PXE="${LOCAL_PXE:-0}"
 DISCOVERY_URL="${DISCOVERY_URL:-http://tasks.hamac-discovery:8877}"
 PXE_DISCOVERY_URL="${PXE_DISCOVERY_URL:-$DISCOVERY_URL}"
 ALLOWED_MACS="${ALLOWED_MACS:-}"
@@ -104,15 +118,25 @@ fi
 # ---- dnsmasq.conf -----------------------------------------------------------
 {
   echo "# Généré par entrypoint.sh"
-  echo "port=0"                       # désactive le DNS
   echo "interface=$INTERFACE"
   echo "bind-interfaces"
   echo "listen-address=$LISTEN_ADDRESS"
   echo ""
-  echo "# Mode proxy DHCP : on cohabite avec le DHCP existant du LAN."
-  echo "# L'adresse DOIT être dans le subnet servi (pas 0.0.0.0)."
-  echo "dhcp-no-override"
-  echo "dhcp-range=set:hamac-pxe,${DHCP_PROXY_ADDRESS},proxy"
+  if [ "$LOCAL_PXE" = "1" ]; then
+    echo "# Mode LOCAL_PXE : lien direct admin<->machine, pas d'autre DHCP."
+    echo "# On fait le DHCP nous-mêmes (plage fixe) + le forwarding DNS."
+    echo "no-resolv"
+    echo "server=8.8.8.8"
+    echo "dhcp-range=set:hamac-pxe,10.99.0.100,10.99.0.200,255.255.255.0,12h"
+    echo "dhcp-option=set:hamac-pxe,option:router,${DHCP_PROXY_ADDRESS}"
+    echo "dhcp-option=set:hamac-pxe,option:dns-server,${DHCP_PROXY_ADDRESS}"
+  else
+    echo "port=0"                     # désactive le DNS
+    echo "# Mode proxy DHCP : on cohabite avec le DHCP existant du LAN."
+    echo "# L'adresse DOIT être dans le subnet servi (pas 0.0.0.0)."
+    echo "dhcp-no-override"
+    echo "dhcp-range=set:hamac-pxe,${DHCP_PROXY_ADDRESS},proxy"
+  fi
   echo ""
   echo "# TFTP"
   echo "enable-tftp"
@@ -145,7 +169,11 @@ fi
   echo "# automatiquement par dnsmasq au SIGHUP (envoyé par le sidecar"
   echo "# quand le contenu change)."
   echo "dhcp-hostsfile=$ALLOWED_MACS_FILE"
-  echo "dhcp-ignore=tag:!hamac-pxe"
+  if [ "$LOCAL_PXE" != "1" ]; then
+    echo "dhcp-ignore=tag:!hamac-pxe"
+  else
+    echo "# LOCAL_PXE=1 : aucune whitelist, tout client PXE reçoit le boot file"
+  fi
   echo ""
   [ "$LOG_DHCP" = "1" ] && echo "log-dhcp"
   echo "# Log-facility : stderr uniquement (pas de syslog). L'image ne fournit"
