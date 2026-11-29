@@ -1,0 +1,31 @@
+% SPDX-License-Identifier: AGPL-3.0-only
+% Copyright (c) 2025-2026 OCamlPro <contact@ocamlpro.com>
+%
+% Profil pour poste de développement Ubuntu 26.04 LTS : même socle que
+% secure-dev-workstation.loaf (netboot casper + autoinstall subiquity,
+% LUKS2 plein disque avec passphrase manuelle, TPM2 si la machine en a un,
+% bureau graphique, toolchain opam/Coq/VSCode via les bundles), mais sans
+% l'exigence d'attestation measured_tpm2 : un poste de dev n'a pas à prétendre
+% un boot mesuré si le TPM n'est pas là.
+%
+% En exploitation, les paramètres machine (username, luks_passphrase,
+% hostname, opam_packages…) viennent de l'enregistrement de machine
+% (/api/machines), jamais d'un fichier versionné.
+
+loaf 0.1.
+use hamac 0.2.
+
+provisioning_profile ubuntu_dev_workstation {
+  description "Poste de dev Ubuntu 26.04 LTS : autoinstall (LUKS2 + passphrase, TPM2 si présent), bureau graphique, toolchain opam/Coq/VSCode".
+
+  os "ubuntu-26.04-amd64-netboot" {
+    % Répertoire netboot de l'installateur (noyau 'linux', initrd
+    % 'initrd') ; intégrité par HTTPS (releases.ubuntu.com).
+    url "https://releases.ubuntu.com/resolute/netboot/amd64/".
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format netinstall.
+    family ubuntu.
+  }
+
+  bundles [dev_workstation, dev_toolchain].
+}

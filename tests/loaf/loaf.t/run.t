@@ -67,6 +67,11 @@ Un profil nomme ses bundles : il se charge avec eux.
   templates/bundles/dev_workstation/bundle.loaf: bundle (name=dev_workstation, version=0.1.0, 6 params)
   templates/bundles/server_base/bundle.loaf: bundle (name=server_base, version=0.1.0, 5 params)
   templates/bundles/white_station/bundle.loaf: bundle (name=white_station, version=0.1.0, 3 params)
+  provisioning-profiles/ubuntu-dev-workstation.loaf: provisioning_profile (name=ubuntu_dev_workstation, os=ubuntu-26.04-amd64-netboot, 2 bundles)
+  templates/bundles/dev_toolchain/bundle.loaf: bundle (name=dev_toolchain, version=0.1.0, 4 params)
+  templates/bundles/dev_workstation/bundle.loaf: bundle (name=dev_workstation, version=0.1.0, 6 params)
+  templates/bundles/server_base/bundle.loaf: bundle (name=server_base, version=0.1.0, 5 params)
+  templates/bundles/white_station/bundle.loaf: bundle (name=white_station, version=0.1.0, 3 params)
   provisioning-profiles/white-station.loaf: provisioning_profile (name=white_station, os=debian-12-amd64-genericcloud, 2 bundles)
   templates/bundles/dev_toolchain/bundle.loaf: bundle (name=dev_toolchain, version=0.1.0, 4 params)
   templates/bundles/dev_workstation/bundle.loaf: bundle (name=dev_workstation, version=0.1.0, 6 params)
@@ -577,6 +582,20 @@ premier port.
        pp_assurance =
        (Some { Types.boot = (Some "measured_tpm2"); operator = None; physical = None });
        pp_accept_experimental = true })
+  == provisioning-profiles/ubuntu-dev-workstation.loaf
+  (Types.MProvisioningProfile
+     { Types.pp_name = "ubuntu_dev_workstation";
+       pp_os =
+       { Types.os_image_name = "ubuntu-26.04-amd64-netboot";
+         os_url = "https://releases.ubuntu.com/resolute/netboot/amd64/";
+         os_sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+         os_format = "netinstall"; os_arch = "amd64"; os_family = "ubuntu"; 
+         os_raw_zst_url = ""; os_raw_zst_sha256 = ""; os_bmap_url = "" };
+       pp_bundles =
+       [{ Types.bundle_name = "dev_workstation"; bundle_params = [] };
+         { Types.bundle_name = "dev_toolchain"; bundle_params = [] }];
+       pp_cloud_init_extra = None; pp_preseed_extra = []; pp_assurance = None;
+       pp_accept_experimental = false })
   == provisioning-profiles/white-station.loaf
   (Types.MProvisioningProfile
      { Types.pp_name = "white_station";
