@@ -1,0 +1,7 @@
+loaf 0.1.
+use hamac 0.2.
+
+stack demo {
+  service hamac_pxe {}
+  service app {}
+}

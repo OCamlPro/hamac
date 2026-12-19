@@ -1,0 +1,9 @@
+loaf 0.1.
+use hamac 0.2.
+
+stack demo {
+  infrastructure ocp_infra.
+  service analytics {}
+  service payroll {}
+  service web_api {}
+}

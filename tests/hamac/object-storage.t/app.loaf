@@ -1,0 +1,19 @@
+loaf 0.1.
+use hamac 0.2.
+
+service app {
+  runtime http.
+  artifact "./bin/app" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format native.
+  }
+
+  consumes s3 {
+    capability object_storage.
+    inject "S3_ENDPOINT", fmt("{~.object_storage.endpoint}").
+    inject "S3_BUCKET", fmt("{~.object_storage.bucket}").
+    inject "S3_ACCESS_KEY", fmt("{~.object_storage.access_key}").
+    inject "S3_SECRET_KEY", fmt("{~.object_storage.secret_key}").
+    inject "S3_REGION", fmt("{~.object_storage.region}").
+  }
+}

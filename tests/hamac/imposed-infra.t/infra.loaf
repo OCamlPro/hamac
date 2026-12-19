@@ -1,0 +1,12 @@
+loaf 0.1.
+use hamac 0.2.
+
+infrastructure ocp_infra {
+  backend docker_compose.
+  node socrates { zone internal. ram 8, gi. cpu 4. }
+  node platon { zone public. ram 16, gi. cpu 8. }
+  node files { zone secure. ram 32, gi. cpu 16. }
+  segment internal { cidr "10.42.1.0/24". }
+  segment public { cidr "10.42.2.0/24". }
+  segment secure { cidr "10.42.3.0/24". }
+}

@@ -1,0 +1,38 @@
+% SPDX-License-Identifier: AGPL-3.0-only
+% Copyright (C) 2025-2026 OCamlPro <contact@ocamlpro.com>
+%
+% Provider de la capacité object_storage (S3), dont il remplit le contrat
+% (voir postgresql.loaf pour les termes input, instance et consumer).
+
+loaf 0.1.
+use hamac 0.2.
+
+service garage {
+  runtime http.
+  capability object_storage.
+  input access_key, gen(alnum, 20).
+  input secret_key, gen(alnum, 40).
+  input bucket, cat(consumer(name), "-data").
+  readiness ["garage", "status"].
+  readiness_interval 5.
+  readiness_timeout 30.
+  environment "GARAGE_ACCESS_KEY", input(access_key).
+  environment "GARAGE_SECRET_KEY", input(secret_key).
+
+  artifact "garage:latest@sha256:0000000000000000000000000000000000000000000000000000000000000000" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format oci_image.
+  }
+
+  port 3900 { protocol tcp. }   % API S3
+  port 3901 { protocol tcp. }   % admin
+}
+
+% Ce que le provider offre à ses consommateurs : le contrat d'object_storage.
+object_storage garage {
+  endpoint cat("http://", instance(name), ":3900").
+  bucket input(bucket).
+  access_key input(access_key).
+  secret_key input(secret_key).
+  region "eu-west-1".
+}

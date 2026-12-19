@@ -1,0 +1,8 @@
+loaf 0.1.
+use hamac 0.2.
+
+stack demo {
+  service patroni {}
+  service web_api {}
+  service postgres {}
+}

@@ -1,0 +1,12 @@
+% E041-requete-a-travers-une-diode
+loaf 0.1.
+module enclave 1.0.0.
+use hamac 0.2.
+use hamac_blp 0.2.
+
+pattern enclave {
+  blp::levels [low, high].
+  blp::enclave_from high.
+  zone low { blp::level low. }
+  zone high { blp::level high. }
+}

@@ -1,0 +1,4 @@
+(library
+ (name hamac_ext)
+ (public_name hamac-ext)
+ (libraries cmdliner))

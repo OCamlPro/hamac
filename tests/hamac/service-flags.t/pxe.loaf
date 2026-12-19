@@ -1,0 +1,37 @@
+loaf 0.1.
+use hamac 0.2.
+
+service hamac_pxe {
+  runtime http.
+  l2.
+  artifact "hamac-pxe:latest" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format oci_image.
+  }
+  config "./pxe/dnsmasq.conf", "/etc/dnsmasq.conf".
+  command ["/usr/sbin/dnsmasq", "-k", "--dhcp-range=10.42.0.100,10.42.0.200"].
+  port 67 { protocol udp. }
+  port 69 { protocol udp. }
+  port 80 { protocol tcp. }
+}
+
+service dind_runner {
+  runtime custom.
+  capability container_runtime.
+  artifact "docker:27-dind" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format oci_image.
+  }
+  port 2375 { protocol tcp. }
+}
+
+service app {
+  runtime http.
+  artifact "./bin/app" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format native.
+  }
+  consumes ci {
+    capability container_runtime.
+  }
+}
