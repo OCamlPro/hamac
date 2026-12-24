@@ -1,0 +1,8 @@
+# libvirt, à laquelle se lie le driver de l'agent (pkgs/hamac-agent/libvirt) :
+# ses fichiers de développement, trouvés par pkg-config, ou donnés par
+# LIBVIRT_CFLAGS et LIBVIRT_LIBS (cf. pkgs/hamac-agent/libvirt/config).
+depexts: [
+  ["libvirt-dev" "pkg-config"] {os-family = "debian"}
+  ["libvirt-devel" "pkgconf-pkg-config"] {os-family = "fedora"}
+  ["libvirt" "pkgconf"] {os = "macos" & os-distribution = "homebrew"}
+]

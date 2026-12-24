@@ -1,0 +1,8 @@
+;; En développement (et donc en CI), un avertissement odoc est une erreur :
+;; la documentation de l'API fait partie de la publication. Les constructions
+;; par opam (profil release) n'en dépendent pas.
+
+(env
+ (dev
+  (odoc
+   (warnings fatal))))

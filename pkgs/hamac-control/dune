@@ -1,0 +1,8 @@
+(library
+ (name hamac_control)
+ (public_name hamac-control)
+ (modules_without_implementation types)
+ (libraries digestif yojson))
+
+(documentation
+ (package hamac-control))

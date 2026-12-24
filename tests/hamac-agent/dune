@@ -1,0 +1,54 @@
+;; L'agent face au contrôleur réel, dans le même processus, avec le driver
+;; simulé : convergence, adoption, repli, époques, minutage.
+
+(test
+ (name agent_test)
+ (modules agent_test)
+ (package hamac-agent)
+ (libraries
+  hamac-agent
+  hamac-control
+  hamac-control.runtime
+  lwt
+  lwt.unix
+  unix))
+
+;; Simulation de bout en bout (hamac#35) : le contrôleur réel et N agents
+;; simulés, sous une graine. La graine est tirée au hasard à chaque exécution
+;; et affichée en cas d'échec ; HAMAC_FLEET_SEED ou --seed la fixe.
+
+(executable
+ (name fleet_sim)
+ (modules fleet_sim)
+ (libraries
+  hamac-agent
+  hamac-control
+  hamac-control.runtime
+  logs
+  lwt
+  lwt.unix
+  unix))
+
+;; Le test cram fleet.t lance la simulation et rejoue ses journaux par
+;; hamac controller replay.
+
+(cram
+ (applies_to fleet)
+ (package hamac-agent)
+ (deps fleet_sim.exe %{bin:hamac}))
+
+;; Le driver libvirt contre le pilote de test de libvirt (test:///default) :
+;; un hyperviseur en mémoire, sans démon ni privilèges.
+
+(test
+ (name libvirt_test)
+ (modules libvirt_test)
+ (package hamac-agent)
+ (libraries
+  hamac-agent
+  hamac-agent.libvirt
+  hamac-control
+  hamac-control.runtime
+  lwt
+  lwt.unix
+  unix))

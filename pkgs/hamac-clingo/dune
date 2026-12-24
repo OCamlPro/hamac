@@ -1,0 +1,29 @@
+;; Les stubs C (foreign_stubs) se lient à libclingo ; leurs options de
+;; compilation et d'édition de liens sont produites par config/discover.ml
+;; (dune-configurator).
+
+(library
+ (name hamac_clingo)
+ (public_name hamac-clingo)
+ (libraries fmt)
+ ;; Liaison de libclingo (API C)
+ (foreign_stubs
+  (language c)
+  (names clingo_stubs)
+  (flags
+   (:standard
+    (:include c_flags.sexp))))
+ (c_library_flags
+  (:include c_library_flags.sexp)))
+
+;; Options de libclingo : CLINGO_CFLAGS/CLINGO_LIBS, CLINGO_PREFIX,
+;; pkg-config ou système (cf. config/discover.ml)
+
+(rule
+ (targets c_flags.sexp c_library_flags.sexp)
+ (deps
+  (env_var CLINGO_PREFIX)
+  (env_var CLINGO_CFLAGS)
+  (env_var CLINGO_LIBS))
+ (action
+  (run ./config/discover.exe)))

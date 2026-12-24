@@ -1,0 +1,5 @@
+;; cram test for [hamac] executable
+
+(cram
+ (deps %{bin:hamac})
+ (package hamac))

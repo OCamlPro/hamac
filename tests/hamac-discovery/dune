@@ -1,0 +1,31 @@
+;; Tests de [hamac-discovery] : le serveur réel est lancé sur des ports
+;; libres et interrogé par [drive.exe], en HTTP ou en HTTPS ; [fake_idp.exe]
+;; tient le rôle du fournisseur OpenID Connect. Le vocabulaire LOAF est une
+;; dépendance déclarée, passée par HAMAC_VOCABULARY : le site de dune-site
+;; n'est peuplé que par une installation complète.
+
+(executables
+ (names drive fake_idp)
+ (libraries
+  base64
+  cohttp-lwt-unix
+  conduit-lwt-unix
+  digestif
+  jose
+  mirage-crypto-pk
+  mirage-crypto-rng.unix
+  ptime.clock.os
+  str
+  unix
+  x509
+  yojson))
+
+(cram
+ (deps
+  %{bin:hamac}
+  %{bin:hamac-discovery}
+  %{bin:hamac-agent}
+  drive.exe
+  fake_idp.exe
+  (glob_files %{project_root}/pkgs/hamac-manifest/vocabulary/*.loaf))
+ (package hamac-discovery))

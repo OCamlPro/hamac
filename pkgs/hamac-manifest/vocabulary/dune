@@ -1,0 +1,15 @@
+;; Le vocabulaire LOAF de Hamac et ses modèles de sécurité, installés dans
+;; le site [vocabulary] du paquet hamac-manifest : Loaf_source les trouve par
+;; le module [Sites] généré.
+
+(install
+ (section
+  (site
+   (hamac-manifest vocabulary)))
+ (files
+  hamac.loaf
+  hamac_blp.loaf
+  hamac_rbac.loaf
+  hamac_default.loaf
+  hamac_ha.loaf)
+ (package hamac-manifest))

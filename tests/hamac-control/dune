@@ -1,0 +1,16 @@
+;; Tests de propriétés du plan de contrôle : step face à un parc simulé,
+;; sous graine (pertes, délais, échecs, changements de plan).
+
+(test
+ (name props)
+ (modules props)
+ (package hamac-control)
+ (libraries hamac-control qcheck-core qcheck-core.runner yojson))
+
+;; Le contrôleur en vrai temps : barrière, journal, redémarrage.
+
+(test
+ (name runtime)
+ (modules runtime)
+ (package hamac-control)
+ (libraries hamac-control hamac-control.runtime lwt lwt.unix unix))

@@ -1,0 +1,17 @@
+{0 hamac-control}
+
+The pure core of the control plane of
+{{:https://forge.ocamlpro.com/OSS/hamac-community}Hamac}, specified in
+[doc/typst/agent-protocol.typ]:
+
+- {!Hamac_control.Types}: the data of the agent ↔ controller protocol;
+- {!Hamac_control.Params}: the timing of the rounds and its safety
+  obligation;
+- {!Hamac_control.State}: what the controller keeps between rounds;
+- {!Hamac_control.Step}: the transition function, pure and total;
+- {!Hamac_control.Invariants}: the invariants, checked at every round;
+- {!Hamac_control.Agent_core}: the agent's epoch discipline and
+  conservative fallback;
+- {!Hamac_control.Codec}: the JSON encoding of the messages;
+- {!Hamac_control.Journal}: the controller's journal, chained by SHA-256;
+- {!Hamac_control.Replay}: its deterministic replay.

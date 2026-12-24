@@ -1,0 +1,484 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  # Relance à la demande, depuis l'interface : utile pour rejouer un run après
+  # un incident d'infrastructure, ou après avoir ajouté un secret.
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    # Deux jeux de dépendances : les dernières versions (avec la documentation
+    # et les vérifications de packaging), et les plus anciennes que
+    # permettent les bornes inférieures des .opam, que rien d'autre ne
+    # vérifie : une borne fausse ne se voit sinon que chez un utilisateur.
+    name: build (${{ matrix.deps }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - deps: latest
+            ocaml: 5.3.0
+          - deps: lower-bounds
+            ocaml: 5.1.1
+    # Runners rootless (label si-build-rootless) : conteneurs non privilégiés,
+    # sans socket du host. Seul image-discovery reste sur `dind`.
+    runs-on: si-build-rootless
+    env:
+      OPAMROOTISOK: "1"
+      OPAMYES: "1"
+      OPAMCONFIRMLEVEL: unsafe-yes
+      DEBIAN_FRONTEND: noninteractive
+      # Le budget par défaut du solveur CUDF est de 60 s, calibré pour une
+      # machine au repos. Ces runners partagent leurs nœuds avec la
+      # production : le même job y varie d'un facteur cinq, et la résolution a
+      # déjà expiré (exitcode 60) sur un commit qui ne touchait pas le job.
+      # Le solveur est le seul poste où un dépassement fait échouer le run
+      # plutôt que le ralentir, d'où une marge large.
+      OPAMSOLVERTIMEOUT: "600"
+    steps:
+      # Les durées sont relevées pour savoir où passe le temps du job avant
+      # d'essayer de le réduire : une première tentative de cache opam a été
+      # poussée sans cette mesure, n'a rien fait gagner et a cassé le job.
+      - name: Install git + opam + OCaml + build deps
+        run: |
+          set -eux
+          t=$(date +%s)
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates opam m4 pkg-config build-essential libyaml-dev \
+            libvirt-dev cmake curl
+          echo "TIMING apt=$(($(date +%s)-t))s"
+
+      # libclingo (API C du solveur ASP clingo), dont dépend le planificateur
+      # par la liaison pkgs/hamac-clingo. Debian trixie et Ubuntu 24.04+ la
+      # livrent dans le paquet gringo (depext opam de hamac-clingo), mais pas
+      # Debian bookworm, l'image de ces runners : clingo est construit depuis
+      # l'archive de son tag officiel, vérifiée par empreinte, et installé
+      # dans /usr/local, où la découverte de hamac-clingo le trouve sans
+      # configuration. La version est figée : le plan optimal retenu entre
+      # plusieurs plans de même coût dépend de la version du solveur.
+      - name: libclingo (sources officielles)
+        env:
+          CLINGO_VERSION: "5.8.2"
+          CLINGO_SHA256: af961e4e8122b9e1fa325ae20c98f0a17b2087e2c777832ae6e47025ec921331
+        run: |
+          set -eux
+          t=$(date +%s)
+          curl -fsSL -o /tmp/clingo.tar.gz \
+            "https://github.com/potassco/clingo/archive/refs/tags/v${CLINGO_VERSION}.tar.gz"
+          echo "${CLINGO_SHA256}  /tmp/clingo.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/clingo-src
+          tar -xzf /tmp/clingo.tar.gz -C /tmp/clingo-src --strip-components=1
+          cmake -S /tmp/clingo-src -B /tmp/clingo-build \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+            -DCLINGO_BUILD_WITH_PYTHON=OFF -DCLINGO_BUILD_WITH_LUA=OFF \
+            -DCLINGO_BUILD_APPS=OFF
+          cmake --build /tmp/clingo-build -j "$(nproc)"
+          cmake --install /tmp/clingo-build
+          ldconfig
+          rm -rf /tmp/clingo.tar.gz /tmp/clingo-src /tmp/clingo-build
+          echo "TIMING clingo=$(($(date +%s)-t))s"
+
+      - name: Checkout (URL publique, authentifié)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu   # pas de -x : ne pas logger le token
+          # GITHUB_SERVER_URL pointe le nom interne http://forgejo:3000, non
+          # résolvable depuis les conteneurs de job -> on passe par l'URL
+          # publique (le conteneur a un accès Internet : il a fait apt).
+          PUB="https://forge.ocamlpro.com"
+          echo "clone ${PUB}/${GITHUB_REPOSITORY}.git ref=${GITHUB_REF_NAME}"
+          git config --global --add safe.directory "$PWD"
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git config --global http."${PUB}/".extraheader "Authorization: Basic ${AUTH}"
+          git init -q .
+          git remote add origin "${PUB}/${GITHUB_REPOSITORY}.git"
+          # Sur pull_request, GITHUB_REF_NAME = refs/pull/<n>/merge, que cette
+          # instance n'annonce PAS dans info/refs (seul refs/pull/<n>/head l'est)
+          # : le fetch échouait en 404. On fetch donc le head de la PR.
+          REF="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            REF="refs/pull/${{ github.event.pull_request.number }}/head"
+          fi
+          git fetch --depth 1 origin "$REF"
+          git checkout -q -f FETCH_HEAD
+          echo "checked out: $(git log --oneline -1)"
+
+      - name: opam init + switch (OCaml ${{ matrix.ocaml }}) + deps
+        run: |
+          set -eux
+          t=$(date +%s)
+          opam init --bare --disable-sandboxing -y
+          t_init=$(($(date +%s)-t)); t=$(date +%s)
+          # OCaml construit par opam : la bibliothèque loaf exige OCaml
+          # >= 5.1, et Debian bookworm n'a que 4.13. 5.1.1 est la borne
+          # inférieure déclarée par les .opam.
+          opam switch create . ocaml-base-compiler.${{ matrix.ocaml }} --no-install -y
+          t_switch=$(($(date +%s)-t)); t=$(date +%s)
+          if [ "${{ matrix.deps }}" = lower-bounds ]; then
+            # Chaque dépendance directe à exactement sa borne inférieure
+            # déclarée. Demander au solveur de minimiser toutes les versions
+            # (critère version-lag) dépasse son budget de temps sur ce
+            # graphe, même à 600 s. En deux temps : --deps-only
+            # s'appliquerait aussi aux versions demandées, dont seules les
+            # dépendances seraient installées.
+            req=$(tools/lower-bounds.sh)
+            opam install -y $req
+            opam install . --deps-only --with-test -y
+            for r in $req; do
+              v=$(opam list --installed --short --columns=version "${r%%.*}")
+              [ "${r%%.*}.$v" = "$r" ] || { echo "$r demandé, $v installé"; exit 1; }
+            done
+          else
+            opam install . --deps-only --with-test --with-doc -y
+            # Version figée par .ocamlformat : une autre formaterait
+            # autrement.
+            opam install -y "ocamlformat.$(sed -n 's/^version *= *//p' .ocamlformat)"
+          fi
+          opam list --columns=name,version
+          t_deps=$(($(date +%s)-t))
+          echo "TIMING opam_init=${t_init}s switch_create=${t_switch}s install_deps=${t_deps}s"
+          # Taille des deux candidats au cache, pour juger du coût d'un
+          # aller-retour par le serveur de cache.
+          du -sh ~/.opam ~/.opam/download-cache _opam 2>/dev/null || true
+
+      - name: Build
+        run: |
+          set -eux
+          t=$(date +%s)
+          opam exec -- dune build
+          echo "TIMING build=$(($(date +%s)-t))s"
+
+      - name: Test
+        run: |
+          set -eux
+          t=$(date +%s)
+          opam exec -- dune runtest
+          echo "TIMING test=$(($(date +%s)-t))s"
+
+      # Les .opam sont générés par dune depuis dune-project (dune build les
+      # régénère) : un .opam qui diffère du dépôt veut dire un dune-project
+      # modifié sans les .opam, ou l'inverse. opam lint applique les règles
+      # d'opam-repository.
+      - name: Fichiers opam à jour et opam lint
+        if: matrix.deps == 'latest'
+        run: |
+          set -eux
+          git diff --exit-code -- opam/
+          for f in opam/*.opam; do opam lint "$f"; done
+
+      - name: Formatage (ocamlformat, dune)
+        if: matrix.deps == 'latest'
+        run: |
+          set -eux
+          opam exec -- dune build @fmt
+
+      # Le profil dev rend les avertissements odoc fatals (fichier dune
+      # racine) : la documentation de l'API est publiée avec les paquets.
+      - name: Documentation de l'API
+        if: matrix.deps == 'latest'
+        run: |
+          set -eux
+          opam exec -- dune build @doc
+
+      # Les tests cram ont leurs propres fixtures, hermétiques. Cette étape
+      # vérifie les fichiers réellement livrés (providers, exemples, profils,
+      # bundles) : ils doivent rester valides et rendables, sinon un
+      # utilisateur qui suit le README tombe sur une erreur.
+      - name: Smoke test des fichiers livrés
+        if: matrix.deps == 'latest'
+        run: |
+          set -eux
+          # Sans avertissement (--strict) : les fichiers livrés sont des modèles.
+          opam exec -- dune exec -- hamac validate --strict examples/enterprise-stack providers
+          for p in provisioning-profiles/*.loaf; do
+            opam exec -- dune exec -- hamac validate --strict "$p" templates/bundles
+          done
+          # L'exemple complet doit passer, patron (module du dossier), zones,
+          # routes, stockage et contraintes compris.
+          opam exec -- dune exec -- hamac validate --strict examples/hr-stack providers
+          opam exec -- dune exec -- hamac plan examples/hr-stack providers
+          opam exec -- dune exec -- hamac plan examples/enterprise-stack providers
+          opam exec -- dune exec -- hamac resolve examples/enterprise-stack providers
+          opam exec -- dune exec -- hamac provision-dryrun \
+            --profile=provisioning-profiles/dev-workstation-demo.loaf
+
+  # Documents officiels (spécifications, manuels, livrables) : sources Typst
+  # dans doc/typst/, PDF non versionnés. Le job échoue au moindre avertissement
+  # de typst : une police ou un fichier absent ici veut dire que la CI produit
+  # un autre document que celui que l'auteur a relu.
+  documents:
+    # Runners rootless (label si-build-rootless) : conteneurs non privilégiés,
+    # sans socket du host. Seul image-discovery reste sur `dind`.
+    runs-on: si-build-rootless
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      TYPST_VERSION: "0.15.1"
+      TYPST_SHA256: a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+    steps:
+      # Les polices de la charte : Liberation Sans pour le texte, DejaVu Sans
+      # Mono pour le code.
+      - name: Paquets système et polices
+        run: |
+          set -eux
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates curl xz-utils make \
+            fonts-liberation2 fonts-dejavu-core
+
+      - name: typst ${{ env.TYPST_VERSION }}
+        run: |
+          set -eux
+          curl -fsSL -o /tmp/typst.tar.xz \
+            "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz"
+          echo "${TYPST_SHA256}  /tmp/typst.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/typst.tar.xz -C /tmp
+          install -m 755 /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          typst --version
+
+      - name: Checkout (URL publique, authentifié)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu   # pas de -x : ne pas logger le token
+          PUB="https://forge.ocamlpro.com"
+          git config --global --add safe.directory "$PWD"
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git config --global http."${PUB}/".extraheader "Authorization: Basic ${AUTH}"
+          git init -q .
+          git remote add origin "${PUB}/${GITHUB_REPOSITORY}.git"
+          # Sur pull_request, GITHUB_REF_NAME = refs/pull/<n>/merge, que cette
+          # instance n'annonce PAS dans info/refs (seul refs/pull/<n>/head l'est)
+          # : le fetch échouait en 404. On fetch donc le head de la PR.
+          REF="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            REF="refs/pull/${{ github.event.pull_request.number }}/head"
+          fi
+          git fetch --depth 1 origin "$REF"
+          git checkout -q -f FETCH_HEAD
+          echo "checked out: $(git log --oneline -1)"
+
+      - name: Compilation des documents
+        run: |
+          set -eux
+          make -C doc check
+          make -C doc
+          ls -l doc/typst/*.pdf
+
+      # Le service d'artefacts des runners n'est pas joignable depuis les jobs
+      # (404 servi par un Express, quelle que soit la version de
+      # upload-artifact : constaté le 2026-10-21). Les PDF vont donc au
+      # registre de paquets générique de Forgejo, comme l'image : une adresse
+      # stable par commit, et « latest ».
+      - name: Publication des PDF
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+        run: |
+          set -eu   # pas de -x : ne pas logger le token
+          if [ -z "${REGISTRY_TOKEN:-}" ]; then
+            echo "REGISTRY_TOKEN absent : les PDF construit(s) et vérifié(s), publication ignorée."
+            echo "Pour publier : créer ce secret avec le droit write:package."
+            exit 0
+          fi
+          USER="${REGISTRY_USER:-$GITHUB_ACTOR}"
+          OWNER="${GITHUB_REPOSITORY%%/*}"
+          BASE="https://forge.ocamlpro.com/api/packages/${OWNER}/generic/hamac-docs"
+          for f in doc/typst/*.pdf; do
+            n=$(basename "$f")
+            # La version d'un commit est immuable : une relance la trouve (409).
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -u "$USER:$REGISTRY_TOKEN" \
+              --upload-file "$f" "$BASE/${GITHUB_SHA}/$n")
+            case "$code" in 201|409) ;; *) echo "échec de la publication : HTTP $code"; exit 1 ;; esac
+            # Une version de paquet est immuable : « latest » est remplacé.
+            curl -sS -o /dev/null -u "$USER:$REGISTRY_TOKEN" -X DELETE "$BASE/latest/$n" || true
+            curl -fsS -u "$USER:$REGISTRY_TOKEN" --upload-file "$f" "$BASE/latest/$n"
+            echo "publié : $BASE/latest/$n"
+          done
+
+  # Construit l'image du serveur de découverte et vérifie qu'elle démarre.
+  # Tourne sur le label `dind`, seul environnement où le daemon Docker est
+  # disponible : un `container:` au niveau job créerait un conteneur
+  # imbriqué, dont le démarrage reste bloqué sur ces runners.
+  #
+  # Sur master, l'image est publiée sur le registre de conteneurs de Forgejo
+  # (`forge.ocamlpro.com/oss/hamac-discovery`), public comme le dépôt.
+  image-discovery:
+    runs-on: dind
+    # Chaque step déclare `shell: sh` : l'image du label dind est une Alpine,
+    # qui n'a pas bash, et le `defaults.run.shell: bash` global s'y applique
+    # sinon — le job échouait dès son premier step, avant même de pouvoir
+    # installer bash (exec: "bash": executable file not found in $PATH).
+    # Un `defaults` au niveau job n'a pas suffi : le runner ne l'honore pas.
+    steps:
+      - name: Outils (l'image du label dind est une Alpine nue)
+        shell: sh
+        run: apk add --no-cache git
+
+      # Le label `dind` fait tourner le job DANS l'image docker:dind, en
+      # privileged, mais le runner est configuré avec `docker_host: "-"` : il
+      # n'injecte aucun socket, et comme il exécute les steps sans passer par
+      # l'entrypoint de l'image, le daemon n'est jamais démarré. D'où
+      #   dial unix /var/run/docker.sock: connect: no such file or directory
+      # On le démarre donc ici — c'est précisément ce que le privileged permet.
+      - name: Démarre le daemon Docker
+        shell: sh
+        run: |
+          set -eux
+          dockerd --host=unix:///var/run/docker.sock >/tmp/dockerd.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if docker info >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker info || { echo "--- dockerd.log ---"; cat /tmp/dockerd.log; exit 1; }
+
+      - name: Checkout (URL publique, authentifié)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: sh
+        run: |
+          set -eu
+          PUB="https://forge.ocamlpro.com"
+          git config --global --add safe.directory "$PWD"
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git config --global http."${PUB}/".extraheader "Authorization: Basic ${AUTH}"
+          git init -q .
+          git remote add origin "${PUB}/${GITHUB_REPOSITORY}.git"
+          # refs/pull/<n>/merge n'est pas annoncé par info/refs sur cette
+          # instance (seul refs/pull/<n>/head l'est) : sur pull_request on
+          # fetch le head de la PR.
+          REF="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            REF="refs/pull/${{ github.event.pull_request.number }}/head"
+          fi
+          git fetch --depth 1 origin "$REF"
+          git checkout -q -f FETCH_HEAD
+
+      # Le binaire est lié dynamiquement à la glibc de la machine de build ;
+      # on le compile donc dans debian-12 (glibc 2.36), la même base que
+      # l'image runtime, sinon il ne démarrerait pas dedans. L'image
+      # ocaml/opam fige un instantané d'opam-repository dans une copie git
+      # locale, qu'opam update ne rafraîchit pas : le dépôt est repointé sur
+      # opam.ocaml.org (jose 0.11.0 manquait à l'instantané).
+      - name: Compile le binaire dans une image debian-12
+        shell: sh
+        run: |
+          set -eux
+          docker run --rm -v "$PWD":/src -w /src ocaml/opam:debian-12-ocaml-5.3 \
+            bash -c 'sudo chown -R opam:opam /src \
+                     && opam repo set-url default https://opam.ocaml.org \
+                     && opam update -y \
+                     && opam install -y --deps-only ./opam/hamac-manifest.opam ./opam/hamac-provisioning.opam ./opam/hamac-control.opam ./opam/hamac-discovery.opam \
+                     && opam exec -- dune build --profile=release pkgs/hamac-discovery'
+
+      - name: Assemble le contexte et construit l'image
+        shell: sh
+        run: |
+          set -eux
+          cp _build/default/pkgs/hamac-discovery/main.exe docker/hamac-discovery/discovery_server.exe
+          rm -rf docker/hamac-discovery/bundles docker/hamac-discovery/profiles docker/hamac-discovery/vocabulary
+          cp -r templates/bundles     docker/hamac-discovery/bundles
+          cp -r provisioning-profiles docker/hamac-discovery/profiles
+          mkdir -p docker/hamac-discovery/vocabulary
+          cp pkgs/hamac-manifest/vocabulary/*.loaf docker/hamac-discovery/vocabulary/
+          # Les images OS dérivées (raw.zst + .bmap) ne sont pas générées ici :
+          # cf. doc/typst/provisioning.typ §3.1. Le Dockerfile les COPY, donc le
+          # répertoire doit exister même vide.
+          mkdir -p docker/hamac-discovery/images
+          docker build --build-arg "VCS_REF=${GITHUB_SHA}" \
+            -t "hamac-discovery:${GITHUB_SHA}" docker/hamac-discovery/
+
+      # Le curl est lancé DANS le conteneur plutôt que depuis le job : selon
+      # que le daemon tourne ici ou à côté, un port publié n'est pas
+      # forcément joignable sur localhost depuis le job. Passer par l'API du
+      # daemon évite la question, et l'image embarque déjà curl pour son
+      # propre HEALTHCHECK.
+      # Le plan d'administration exige ses certificats (D66) : une CA jetable,
+      # créée avec openssl (le CLI hamac n'est pas construit ici), fournit le
+      # certificat du serveur, la CA des clients et une liste de révocation
+      # vide, montés là où l'image les attend.
+      - name: L'image démarre et répond sur ses deux plans
+        shell: sh
+        run: |
+          set -eux
+          apk add --no-cache openssl
+          mkdir -p /tmp/pki && cd /tmp/pki
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+            -keyout ca.key -out hamac-ca.crt -subj /CN=ci-ca -days 1
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+            -keyout hamac-discovery.key -out server.csr -subj /CN=discovery
+          printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' > server.ext
+          openssl x509 -req -in server.csr -CA hamac-ca.crt -CAkey ca.key \
+            -CAcreateserial -days 1 -extfile server.ext -out hamac-discovery.crt
+          touch index.txt
+          printf '[ca]\ndefault_ca=ci\n[ci]\ndatabase=index.txt\ndefault_md=sha256\ndefault_crl_days=1\n' > ca.cnf
+          openssl ca -gencrl -config ca.cnf -keyfile ca.key -cert hamac-ca.crt -out crl.pem
+          openssl crl -in crl.pem -outform DER -out hamac-crl.der
+          # Le conteneur tourne sous l'utilisateur hamac.
+          chmod 644 hamac-discovery.key
+          cd -
+          docker run -d --name discovery -v /tmp/pki:/run/secrets:ro \
+            "hamac-discovery:${GITHUB_SHA}"
+          ok=0
+          for _ in $(seq 1 30); do
+            if docker exec discovery curl -fsS http://localhost:8877/health; then ok=1; break; fi
+            sleep 1
+          done
+          # Sans identité, le plan d'administration répond 401.
+          admin=$(docker exec discovery curl -sS -o /dev/null -w '%{http_code}' \
+            --cacert /run/secrets/hamac-ca.crt https://localhost:8878/health || true)
+          docker logs discovery
+          docker rm -f discovery
+          [ "$ok" = 1 ] && [ "$admin" = 401 ]
+
+      # Publiée seulement depuis master, et jamais depuis une pull request :
+      # une PR ne doit pas pouvoir pousser une image sous le nom du projet.
+      # Le registre de conteneurs est celui de Forgejo, donc public comme le
+      # dépôt.
+      #
+      # L'authentification demande un secret dédié : le token éphémère du job
+      # ne porte pas `write:package` (essayé, le push échoue sans même créer
+      # le dépôt d'image — NAME_UNKNOWN au registre). Tant que REGISTRY_TOKEN
+      # n'existe pas, l'étape le dit et passe son tour, plutôt que de faire
+      # échouer un run par ailleurs sain pour une publication optionnelle.
+      #
+      # Pour l'activer : créer dans les paramètres du dépôt un secret
+      # REGISTRY_TOKEN portant le droit `write:package`. Le propriétaire du
+      # dépôt étant une organisation, qui ne peut pas porter de jeton, le
+      # login est celui du compte qui a émis le jeton : REGISTRY_USER, ou à
+      # défaut l'auteur du push.
+      - name: Publie l'image sur le registre Forgejo
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master'
+        shell: sh
+        env:
+          REGISTRY: forge.ocamlpro.com
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+        run: |
+          set -eu   # pas de -x : ne pas logger le token
+          OWNER=$(echo "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
+          IMAGE="${REGISTRY}/${OWNER}/hamac-discovery"
+          if [ -z "${REGISTRY_TOKEN:-}" ]; then
+            echo "REGISTRY_TOKEN absent : image construite et vérifiée, publication ignorée."
+            echo "Pour publier ${IMAGE} : créer ce secret avec le droit write:package,"
+            echo "et REGISTRY_USER si l'émetteur du jeton n'est pas l'auteur du push."
+            exit 0
+          fi
+          USER="${REGISTRY_USER:-$GITHUB_ACTOR}"
+          echo "connexion à ${REGISTRY} en tant que ${USER}"
+          echo "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$USER" --password-stdin
+          docker tag "hamac-discovery:${GITHUB_SHA}" "${IMAGE}:${GITHUB_SHA}"
+          docker tag "hamac-discovery:${GITHUB_SHA}" "${IMAGE}:latest"
+          docker push "${IMAGE}:${GITHUB_SHA}"
+          docker push "${IMAGE}:latest"
+          docker logout "$REGISTRY"
+          echo "publié : ${IMAGE}:${GITHUB_SHA} et ${IMAGE}:latest"

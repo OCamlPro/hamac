@@ -1,0 +1,4 @@
+(library
+ (name hamac_sozu)
+ (public_name hamac-sozu)
+ (libraries hamac-manifest))

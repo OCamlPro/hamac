@@ -1,0 +1,6 @@
+;; API d'extension : registres, ordre, doublons, édition.
+
+(test
+ (name registry)
+ (package hamac-ext)
+ (libraries hamac-ext cmdliner))

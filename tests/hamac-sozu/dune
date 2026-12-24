@@ -1,0 +1,9 @@
+;; Provider Sozu : sorties figées des commandes `hamac sozu` sur les exemples
+;; du dépôt.
+
+(cram
+ (deps
+  %{bin:hamac}
+  (glob_files_rec %{project_root}/examples/**)
+  (glob_files_rec %{project_root}/providers/**))
+ (package hamac))

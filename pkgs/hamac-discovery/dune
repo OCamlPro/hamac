@@ -1,0 +1,35 @@
+(executable
+ (name main)
+ (public_name hamac-discovery)
+ (package hamac-discovery)
+ (modes native)
+ (libraries
+  base64
+  cohttp-lwt-unix
+  conduit-lwt-unix
+  digestif
+  hamac-control
+  hamac-control.runtime
+  hamac-manifest
+  jose
+  hamac-provisioning
+  lwt.unix
+  mirage-crypto-rng.unix
+  ptime.clock.os
+  tls-lwt
+  x509
+  yojson))
+
+; La page du tableau de bord reste un fichier HTML à part entière ; elle est
+; embarquée dans le binaire sous forme de chaîne.
+
+(rule
+ (target dashboard_html.ml)
+ (deps dashboard.html)
+ (action
+  (with-stdout-to
+   %{target}
+   (progn
+    (echo "let page = {html|")
+    (cat %{deps})
+    (echo "|html}\n")))))

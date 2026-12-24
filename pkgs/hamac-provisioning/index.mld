@@ -1,0 +1,6 @@
+{0 hamac-provisioning}
+
+Rendering of the provisioning profiles of
+{{:https://forge.ocamlpro.com/OSS/hamac-community}Hamac}: cloud-init user
+data, iPXE scripts and Debian installer preseeds for machines booting over
+PXE. See {!Hamac_provisioning.Provisioning_gen}.

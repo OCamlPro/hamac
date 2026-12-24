@@ -1,0 +1,11 @@
+loaf 0.1.
+use hamac 0.2.
+
+service web_api {
+  runtime http.
+  artifact "./bin/web_api" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format native.
+  }
+  port 8080 { protocol tcp. }
+}

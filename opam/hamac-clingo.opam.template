@@ -1,0 +1,9 @@
+# libclingo (API C de clingo 5). Debian (trixie et suivantes) et Ubuntu
+# (24.04, 26.04) la livrent dans le paquet gringo, avec clingo.h ; Debian
+# bookworm non. Ailleurs, la construire depuis ses sources et donner son
+# préfixe par CLINGO_PREFIX (cf. pkgs/hamac-clingo/config/discover.ml).
+depexts: [
+  ["gringo"] {os-family = "debian"}
+  ["clingo-devel"] {os-family = "fedora"}
+  ["clingo"] {os = "macos" & os-distribution = "homebrew"}
+]

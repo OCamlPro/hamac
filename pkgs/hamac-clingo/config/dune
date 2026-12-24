@@ -1,0 +1,5 @@
+;; Découverte de libclingo (dune-configurator).
+
+(executable
+ (name discover)
+ (libraries dune-configurator))

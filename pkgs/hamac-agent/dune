@@ -1,0 +1,39 @@
+; L'agent hamac : une bibliothèque (boucle de tour, drivers, état persisté),
+; que les tests et la simulation utilisent directement, et l'exécutable.
+
+(library
+ (name hamac_agent)
+ (public_name hamac-agent)
+ (modules :standard \ main)
+ (modules_without_implementation driver)
+ (libraries
+  cohttp-lwt-unix
+  conduit-lwt-unix
+  hamac-control
+  logs
+  lwt
+  lwt.unix
+  mirage-crypto-rng.unix
+  ptime.clock.os
+  unix
+  x509
+  yojson))
+
+(executable
+ (name main)
+ (public_name hamac-agent)
+ (package hamac-agent)
+ (modules main)
+ (libraries
+  cmdliner
+  fmt.tty
+  hamac-agent
+  hamac-agent.libvirt
+  hamac-control
+  logs.fmt
+  logs.cli
+  fmt.cli
+  lwt.unix))
+
+(documentation
+ (package hamac-agent))

@@ -1,0 +1,12 @@
+{0 hamac-agent}
+
+The agent that runs on each host of a
+{{:https://forge.ocamlpro.com/OSS/hamac-community}Hamac} fleet, specified in
+[doc/typst/agent-protocol.typ]:
+
+- {!Hamac_agent.Agent}: the agent at run time — rounds, execution of the
+  commands, epoch, conservative fallback;
+- {!Hamac_agent.Driver}: the interface with a hypervisor;
+- {!Hamac_agent.Sim_driver}: a driver that keeps its VMs in memory;
+- {!Hamac_agent.Store}: what the agent keeps across restarts;
+- {!Hamac_agent.Http_transport}: the round trip over HTTPS with mutual TLS.

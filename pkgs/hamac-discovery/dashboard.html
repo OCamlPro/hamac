@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hamac — machines</title>
+    <style>
+        :root {
+            --bg-primary: #0d1117;
+            --bg-secondary: #161b22;
+            --bg-tertiary: #21262d;
+            --text-primary: #c9d1d9;
+            --text-secondary: #8b949e;
+            --accent-blue: #58a6ff;
+            --accent-green: #3fb950;
+            --accent-yellow: #d29922;
+            --accent-red: #f85149;
+            --accent-purple: #a371f7;
+            --border-color: #30363d;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+        }
+        .header {
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border-color);
+            padding: 1rem 2rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .header h1 {
+            font-size: 1.5rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .header h1::before {
+            content: "☁️";
+        }
+        .status-badge {
+            padding: 0.25rem 0.75rem;
+            border-radius: 1rem;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            color: var(--text-secondary);
+        }
+        .header-right button {
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            border: 1px solid var(--border-color);
+            border-radius: 0.375rem;
+            padding: 0.25rem 0.75rem;
+            cursor: pointer;
+        }
+        .status-connected { background: var(--accent-green); color: #000; }
+        .status-disconnected { background: var(--accent-red); color: #fff; }
+        .container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 1.5rem;
+            padding: 1.5rem;
+            max-width: 1800px;
+            margin: 0 auto;
+        }
+        .card {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 0.5rem;
+            overflow: hidden;
+        }
+        .card-header {
+            background: var(--bg-tertiary);
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .card-header h2 {
+            font-size: 0.875rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-secondary);
+        }
+        .card-body {
+            padding: 1rem;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        .metric {
+            display: flex;
+            justify-content: space-between;
+            padding: 0.5rem 0;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .metric:last-child { border-bottom: none; }
+        .metric-label { color: var(--text-secondary); }
+        .metric-value { font-weight: 600; font-family: monospace; }
+        .node-item, .machine-item {
+            background: var(--bg-tertiary);
+            border-radius: 0.375rem;
+            padding: 0.75rem;
+            margin-bottom: 0.5rem;
+        }
+        .node-item:last-child, .machine-item:last-child { margin-bottom: 0; }
+        .item-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.5rem;
+        }
+        .item-name {
+            font-weight: 600;
+            color: var(--accent-blue);
+        }
+        .item-status {
+            padding: 0.125rem 0.5rem;
+            border-radius: 0.25rem;
+            font-size: 0.75rem;
+            font-weight: 500;
+        }
+        .status-running { background: rgba(63, 185, 80, 0.2); color: var(--accent-green); }
+        .status-deploying { background: rgba(210, 153, 34, 0.2); color: var(--accent-yellow); }
+        .status-pending { background: rgba(139, 148, 158, 0.2); color: var(--text-secondary); }
+        .status-failed { background: rgba(248, 81, 73, 0.2); color: var(--accent-red); }
+        .item-details {
+            font-size: 0.8125rem;
+            color: var(--text-secondary);
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 0.25rem;
+        }
+        .empty-state {
+            text-align: center;
+            padding: 2rem;
+            color: var(--text-secondary);
+        }
+        .event-log {
+            font-family: monospace;
+            font-size: 0.75rem;
+        }
+        .event-item {
+            padding: 0.375rem 0;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            gap: 0.5rem;
+        }
+        .event-time {
+            color: var(--text-secondary);
+            white-space: nowrap;
+        }
+        .event-type {
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .event-node { color: var(--accent-blue); }
+        .event-machine { color: var(--accent-purple); }
+        .event-message { color: var(--text-primary); }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .loading { animation: pulse 1.5s infinite; }
+    </style>
+</head>
+<body>
+    <header class="header">
+        <h1>Hamac — machines</h1>
+        <div class="header-right">
+            <span id="user"></span>
+            <form method="post" action="/auth/logout" id="logout" hidden>
+                <button type="submit">Log out</button>
+            </form>
+            <span id="connection-status" class="status-badge status-disconnected">Disconnected</span>
+        </div>
+    </header>
+    <div class="container">
+        <div class="card">
+            <div class="card-header">
+                <h2>📊 Overview</h2>
+            </div>
+            <div class="card-body">
+                <div class="metric">
+                    <span class="metric-label">Machines</span>
+                    <span class="metric-value" id="machine-count">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Registered nodes</span>
+                    <span class="metric-value" id="node-count">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Total CPUs</span>
+                    <span class="metric-value" id="total-cpus">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Total Memory</span>
+                    <span class="metric-value" id="total-memory">0 GB</span>
+                </div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-header">
+                <h2>📦 Machines</h2>
+                <span id="machine-badge">0</span>
+            </div>
+            <div class="card-body" id="machines-container">
+                <div class="empty-state loading">Loading machines...</div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-header">
+                <h2>🖥️ Registered nodes</h2>
+                <span id="node-badge">0</span>
+            </div>
+            <div class="card-body" id="nodes-container">
+                <div class="empty-state loading">Loading nodes...</div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-header">
+                <h2>📜 Event Log</h2>
+            </div>
+            <div class="card-body event-log" id="event-log">
+                <div class="empty-state">Waiting for events...</div>
+            </div>
+        </div>
+    </div>
+    <script>
+        let state = { nodes: [], machines: [] };
+        let eventSource = null;
+
+        // Everything shown comes from the server, and node fields are
+        // reported by the machines themselves: always escape.
+        function esc(v) {
+            return String(v).replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
+        }
+
+        function formatTime(ts) {
+            return new Date(ts * 1000).toLocaleTimeString();
+        }
+
+        function formatBytes(mb) {
+            if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB';
+            return mb + ' MB';
+        }
+
+        function render(id, items, empty, item) {
+            const container = document.getElementById(id);
+            container.innerHTML = items.length === 0
+                ? `<div class="empty-state">${empty}</div>`
+                : items.map(item).join('');
+        }
+
+        function renderMachines() {
+            render('machines-container', state.machines, 'No machines', m => `
+                <div class="machine-item">
+                    <div class="item-header">
+                        <span class="item-name">${esc(m.mac)}</span>
+                        <span class="item-status status-${esc(m.status)}">${esc(m.status)}</span>
+                    </div>
+                    <div class="item-details">
+                        <span>Profile: ${esc(m.profile_name)}</span>
+                        <span>Updated: ${esc(formatTime(m.updated_at))}</span>
+                    </div>
+                </div>
+            `);
+        }
+
+        function renderNodes() {
+            render('nodes-container', state.nodes, 'No nodes registered', n => `
+                <div class="node-item">
+                    <div class="item-header">
+                        <span class="item-name">${esc(n.hostname)}</span>
+                        <span class="item-status status-running">${esc(n.id)}</span>
+                    </div>
+                    <div class="item-details">
+                        <span>IP: ${esc(n.ip_address)}</span>
+                        <span>MAC: ${esc(n.mac_address)}</span>
+                        <span>CPUs: ${esc(n.cpus)}</span>
+                        <span>Memory: ${esc(formatBytes(n.memory_mb))}</span>
+                        <span>Disk: ${esc(n.disk_gb)} GB</span>
+                        <span>Registered: ${esc(formatTime(n.registered_at))}</span>
+                    </div>
+                </div>
+            `);
+        }
+
+        function updateMetrics() {
+            const set = (id, v) => { document.getElementById(id).textContent = v; };
+            set('machine-count', state.machines.length);
+            set('machine-badge', state.machines.length);
+            set('node-count', state.nodes.length);
+            set('node-badge', state.nodes.length);
+            set('total-cpus', state.nodes.reduce((acc, n) => acc + n.cpus, 0));
+            set('total-memory', formatBytes(state.nodes.reduce((acc, n) => acc + n.memory_mb, 0)));
+        }
+
+        function addEvent(type, message) {
+            const log = document.getElementById('event-log');
+            const empty = log.querySelector('.empty-state');
+            if (empty) empty.remove();
+            const item = document.createElement('div');
+            item.className = 'event-item';
+            item.innerHTML = `
+                <span class="event-time">${esc(new Date().toLocaleTimeString())}</span>
+                <span class="event-type ${type.includes('node') ? 'event-node' : 'event-machine'}">${esc(type)}</span>
+                <span class="event-message">${esc(message)}</span>
+            `;
+            log.insertBefore(item, log.firstChild);
+            while (log.children.length > 50) log.removeChild(log.lastChild);
+        }
+
+        // An expired session sends the browser back to the login.
+        function checked(r) {
+            if (r.status === 401) {
+                window.location = '/auth/login?next=/dashboard';
+                throw new Error('session expired');
+            }
+            return r.json();
+        }
+
+        function fetchUser() {
+            fetch('/api/whoami')
+                .then(checked)
+                .then(data => {
+                    document.getElementById('user').textContent = data.name;
+                    document.getElementById('logout').hidden = false;
+                })
+                .catch(err => console.error('Failed to fetch user:', err));
+        }
+
+        function fetchState() {
+            fetch('/api/state')
+                .then(checked)
+                .then(data => {
+                    state.nodes = data.nodes || [];
+                    state.machines = data.machines || [];
+                    renderMachines();
+                    renderNodes();
+                    updateMetrics();
+                })
+                .catch(err => console.error('Failed to fetch state:', err));
+        }
+
+        function connectSSE() {
+            if (eventSource) eventSource.close();
+            eventSource = new EventSource('/events');
+            const status = document.getElementById('connection-status');
+
+            eventSource.onopen = () => {
+                status.textContent = 'Connected';
+                status.className = 'status-badge status-connected';
+                addEvent('system', 'Connected to server');
+            };
+
+            eventSource.onerror = () => {
+                status.textContent = 'Disconnected';
+                status.className = 'status-badge status-disconnected';
+                setTimeout(connectSSE, 3000);
+            };
+
+            eventSource.addEventListener('init', (e) => {
+                const data = JSON.parse(e.data);
+                addEvent('system', `Server has ${data.machines} machines, ${data.nodes} nodes`);
+                fetchState();
+            });
+
+            // Every change is logged, then the state is fetched again.
+            const describe = {
+                node_added: d => `${d.hostname} (${d.ip_address})`,
+                node_updated: d => `${d.hostname} updated`,
+                node_removed: d => d.hostname || d.id,
+                'machine-updated': d => `${d.mac} (${d.profile})`,
+                'machine-deleted': d => d.mac,
+                'provisioning-updated': d => `${d.mac} (${d.profile_name})`,
+                'provisioning-deleted': d => d.mac,
+                'allowed-mac-updated': d => `${d.mac} (${d.label})`,
+                'allowed-mac-deleted': d => d.mac,
+            };
+            for (const [type, text] of Object.entries(describe)) {
+                eventSource.addEventListener(type, (e) => {
+                    addEvent(type, text(JSON.parse(e.data)));
+                    fetchState();
+                });
+            }
+        }
+
+        fetchUser();
+        fetchState();
+        connectSSE();
+        // Periodic refresh as a fallback.
+        setInterval(fetchState, 30000);
+    </script>
+</body>
+</html>

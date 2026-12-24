@@ -1,0 +1,5 @@
+{0 hamac-ext}
+
+The extension API of {{:https://forge.ocamlpro.com/OSS/hamac-community}Hamac}:
+the registries through which plugins add commands to the [hamac]
+executable. See {!Hamac_ext}.

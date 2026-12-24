@@ -1,0 +1,40 @@
+{0 hamac-manifest}
+
+The pivot format of {{:https://forge.ocamlpro.com/OSS/hamac-community}Hamac}:
+the manifests that describe services and infrastructure, written in
+{{:https://forge.ocamlpro.com/OSS/loaf}LOAF}, as OCaml values, with the
+diagnostics of their validation. The library is usable on its own, by any
+tool that reads or writes Hamac manifests.
+
+{1 Loading manifests}
+
+A set of [.loaf] files is loaded as a whole, against the vocabulary of
+Hamac, which this package installs:
+
+{[
+  let sources, diagnostics =
+    Hamac_manifest.Loaf_source.load [ "examples/hr-stack"; "providers" ]
+  in
+  List.iter
+    (fun (file, d) -> print_endline (Hamac_manifest.Diagnostic.to_string_in file d))
+    diagnostics;
+  List.iter
+    (fun (s : Hamac_manifest.Loaf_source.source) ->
+      match s.manifest with
+      | Hamac_manifest.Types.MService svc -> print_endline svc.name
+      | _ -> ())
+    sources
+]}
+
+{!Hamac_manifest.Stack_check} gives the same set as entries per file, the
+form the commands of Hamac consume.
+
+{1 Modules}
+
+{!modules:
+  Hamac_manifest.Types
+  Hamac_manifest.Loaf_source
+  Hamac_manifest.Stack_check
+  Hamac_manifest.Diagnostic
+  Hamac_manifest.Checks
+  Hamac_manifest.Flows}

@@ -1,0 +1,20 @@
+loaf 0.1.
+use hamac 0.2.
+
+service patroni {
+  runtime http.
+  capability database.
+  artifact "patroni:latest" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format oci_image.
+  }
+  port 5432 { protocol tcp. }
+}
+
+database patroni {
+  host instance(name).
+  port 5432.
+  user "postgres".
+  password "secret".
+  dbname "postgres".
+}

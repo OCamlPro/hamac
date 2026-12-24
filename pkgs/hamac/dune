@@ -1,0 +1,72 @@
+;; Split library/executable : la bibliothèque [hamac-cli] expose [run]
+;; pour que l'édition Enterprise (enterprise/, hors split) compose son propre
+;; binaire au link avec les mêmes commandes.
+
+;; Bibliothèque CLI (publique : hamac-cli). Son module principal,
+;; Hamac_cli, n'expose que [run] ; les autres modules sont internes.
+
+(library
+ (name hamac_cli)
+ (public_name hamac-cli)
+ (modules
+  (:standard \ hamac_bin))
+ (libraries
+  base64
+  cmdliner
+  cohttp-lwt-unix
+  conduit-lwt-unix
+  dune-build-info
+  fmt
+  fpath
+  hamac-biscuit
+  hamac-clingo
+  hamac-control
+  hamac-ext
+  hamac-manifest
+  hamac-provisioning
+  hamac-sozu
+  ipaddr
+  logs.fmt
+  lwt
+  mirage-crypto-rng.unix
+  ptime.clock.os
+  x509
+  yojson))
+
+(documentation
+ (package hamac-cli))
+
+;; Exécutable [hamac] (édition Community)
+
+(executable
+ (name hamac_bin)
+ (public_name hamac)
+ (package hamac)
+ ;; Natif (bytecode avec runtime embarqué là où il n'y a pas de compilateur
+ ;; natif) : les stubs de hamac-clingo sont liés statiquement, sans
+ ;; dllhamac_clingo_stubs.so à trouver au lancement.
+ (modes exe)
+ (modules hamac_bin)
+ (libraries hamac-cli))
+
+;; Le programme du planificateur, hamac.lp, est
+;; embarqué dans la bibliothèque (module Hamac_lp) et installé dans
+;; share/hamac pour qui veut lancer clingo à la main sur la forme ASP d'un
+;; ensemble de manifestes.
+
+(rule
+ (target hamac_lp.ml)
+ (deps hamac.lp)
+ (action
+  (with-stdout-to
+   %{target}
+   (progn
+    (echo "(* Généré depuis hamac.lp : ne pas éditer. *)\n")
+    (echo "let text = {hamac_lp|")
+    (cat hamac.lp)
+    (echo "|hamac_lp}\n")))))
+
+(install
+ (section share)
+ (files hamac.lp)
+ (package hamac))

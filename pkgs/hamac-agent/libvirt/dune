@@ -1,0 +1,24 @@
+;; Le driver libvirt de l'agent (D64). Les stubs C (foreign_stubs) se lient à
+;; libvirt ; leurs options sont produites par config/discover.ml
+;; (dune-configurator).
+
+(library
+ (name hamac_agent_libvirt)
+ (public_name hamac-agent.libvirt)
+ (libraries hamac-agent hamac-control lwt lwt.unix threads.posix xmlm)
+ (foreign_stubs
+  (language c)
+  (names libvirt_stubs)
+  (flags
+   (:standard
+    (:include c_flags.sexp))))
+ (c_library_flags
+  (:include c_library_flags.sexp)))
+
+(rule
+ (targets c_flags.sexp c_library_flags.sexp)
+ (deps
+  (env_var LIBVIRT_CFLAGS)
+  (env_var LIBVIRT_LIBS))
+ (action
+  (run ./config/discover.exe)))

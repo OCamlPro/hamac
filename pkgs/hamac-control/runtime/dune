@@ -1,0 +1,7 @@
+; La couche d'exécution du contrôleur : barrière des tours et écriture du
+; journal. Sans HTTP : le transport est l'affaire de qui l'héberge.
+
+(library
+ (name hamac_control_runtime)
+ (public_name hamac-control.runtime)
+ (libraries hamac-control logs lwt lwt.unix unix))

@@ -1,0 +1,4 @@
+(library
+ (name hamac_biscuit)
+ (public_name hamac-biscuit)
+ (libraries hamac-manifest loaf))

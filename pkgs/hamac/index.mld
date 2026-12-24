@@ -1,0 +1,6 @@
+{0 hamac-cli}
+
+The command-line interface of
+{{:https://forge.ocamlpro.com/OSS/hamac-community}Hamac}, as a library, so
+that each edition of Hamac links its own executable with the same commands.
+See {!Hamac_cli}.

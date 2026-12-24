@@ -1,0 +1,16 @@
+loaf 0.1.
+use hamac 0.2.
+
+service postgres {
+  runtime http.
+  artifact "./bin/postgres" {
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000".
+    format native.
+  }
+
+  consumes backend {
+    capability database.
+    inject "PATRONI_HOST", fmt("{~.host}").
+    inject "PATRONI_PORT", fmt("{~.port}").
+  }
+}

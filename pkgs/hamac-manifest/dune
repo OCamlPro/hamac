@@ -1,0 +1,16 @@
+(library
+ (name hamac_manifest)
+ (public_name hamac-manifest)
+ (libraries dune-site fmt loaf logs)
+ (inline_tests)
+ (preprocess
+  (pps ppx_deriving.std ppx_inline_test)))
+
+;; Emplacement du vocabulaire LOAF installé (site [vocabulary] du paquet)
+
+(generate_sites_module
+ (module sites)
+ (sites hamac-manifest))
+
+(documentation
+ (package hamac-manifest))

@@ -1,0 +1,7 @@
+(library
+ (name hamac_provisioning)
+ (public_name hamac-provisioning)
+ (libraries bos fpath hamac-manifest jingoo yaml))
+
+(documentation
+ (package hamac-provisioning))
